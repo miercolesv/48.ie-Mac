@@ -55,6 +55,13 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderless)
+            if let version = My48Shortcuts.reminder.version {
+                HStack {
+                    Label("My48 \(version) available", systemImage: "arrow.down.circle")
+                    Spacer()
+                    Button("View update") { My48Shortcuts.updates.checkForUpdates(nil) }
+                }
+            }
             if account.phase != .dashboard {
                 SignIn(account: account)
                     .disabled(account.busy)

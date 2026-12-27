@@ -6,7 +6,10 @@ import Observation
 @MainActor @Observable
 final class My48Shortcuts: NSObject, NSApplicationDelegate {
     static let events = ShortcutEvents()
-    static let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    static let reminder = UpdateReminder()
+    static let updates = SPUStandardUpdaterController(
+        startingUpdater: false, updaterDelegate: nil, userDriverDelegate: reminder
+    )
     private var keys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
 
@@ -45,6 +48,34 @@ final class My48Shortcuts: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         for key in keys { UnregisterEventHotKey(key) }
         if let handler { RemoveEventHandler(handler) }
+    }
+}
+
+@MainActor @Observable
+final class UpdateReminder: NSObject, SPUStandardUserDriverDelegate {
+    private(set) var version: String?
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        // Defer background alerts until the user chooses the reminder.
+        immediateFocus
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        version = handleShowingUpdate ? nil : update.displayVersionString
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        version = nil
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        version = nil
     }
 }
 
