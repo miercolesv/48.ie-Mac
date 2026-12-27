@@ -467,7 +467,7 @@ private struct MonthlyGraph: View {
 
 struct Preferences: View {
     let account: Account
-    @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
+    @AppStorage("menuDisplay") private var display = MenuDisplay.smart
     @AppStorage("balanceAlerts") private var alerts = false
     @State private var launch = SMAppService.mainApp.status == .enabled
     @State private var notice: LocalizedStringResource?

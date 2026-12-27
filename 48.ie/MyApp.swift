@@ -24,7 +24,7 @@ private struct MyApp<Windows: WindowScenes>: App {
     @NSApplicationDelegateAdaptor(My48Shortcuts.self) private var shortcuts
     @State private var account = Account.shared
 
-    @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
+    @AppStorage("menuDisplay") private var display = MenuDisplay.smart
 
     var body: some Scene {
         MenuBarExtra {

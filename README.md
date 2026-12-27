@@ -45,7 +45,7 @@ For local launches outside Xcode, you can supply `static var clientID: String` i
 
 Use the Accounts menu to add or switch accounts. Only the active account refreshes, sends alerts and answers Siri. Signing out removes that account and returns to the next saved account. Existing sessions without an email appear as **Original account**.
 
-Choose **Smart** in Preferences to show the EU allowance when the latest usage record with a roaming flag is less than 24 hours old and says you are roaming. Otherwise the menu shows domestic data. Reporting can lag behind travel. My48 does not request location access.
+**Smart** is the default menu bar mode. It shows the EU allowance when the latest usage record with a roaming flag is less than 24 hours old and says you are roaming. Otherwise the menu shows domestic data. You can change the display in Preferences. Reporting can lag behind travel. My48 does not request location access.
 
 Ask Siri “Check my data with My48” or use **Check Data Balance** in Shortcuts. The answer includes the time of the reading. Hover, click or drag on a graph to inspect a day or billing period and compare it with the preceding period when available.
 
