@@ -1,0 +1,367 @@
+import Foundation
+import Observation
+import Security
+
+private enum SessionStore {
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "48.ie",
+            kSecAttrAccount as String: "My48 session"
+        ]
+    }
+
+    static func load() throws -> String? {
+        var request = query
+        request[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data,
+              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+            throw StoreError.unavailable
+        }
+        return token
+    }
+
+    static func save(_ token: String) throws {
+        let value = [kSecValueData as String: Data(token.utf8)]
+        var item = query
+        item[kSecValueData as String] = Data(token.utf8)
+        var status = SecItemAdd(item as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        }
+        guard status == errSecSuccess else { throw StoreError.unavailable }
+    }
+
+    static func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw StoreError.unavailable
+        }
+    }
+
+    private enum StoreError: Error { case unavailable }
+}
+
+struct Balance: Decodable {
+    let main, leftData, maxData, usedData, leftFupData, carryoverData: Double?
+    let leftMinutes, leftMobileMinutes, daysLeft: Int?
+    let leftText, currentMembership, expiryDate: String?
+    let isUnlimited, recurrenceEnabled: Bool?
+}
+
+private struct Login: Decodable {
+    let sessionToken: String?
+    let isTrusted: Bool?
+}
+
+private enum APIError: Error {
+    case unauthorized, rejected, invalid
+    case missingAppKey, unknownClient
+    case response(Int, String?)
+    case missingSession
+}
+
+private struct My48 {
+    private let session = URLSession(configuration: .ephemeral)
+    private static let appKey: String = {
+        if let override = ProcessInfo.processInfo.environment["MY48_APP_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override
+        }
+        guard let url = Bundle.main.url(forResource: "My48AppKey", withExtension: "txt"),
+              let key = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }()
+
+    func usageHistory(token: String) async throws -> UsageReport.Summary {
+        guard let url = URL(string: "https://m.48.ie/ws/panda/protected/users/usage-history") else {
+            throw APIError.invalid
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue(token, forHTTPHeaderField: "session-token")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalid }
+        try Self.validate(data, status: http.statusCode)
+        return try UsageReport.Summary(JSONDecoder().decode(UsageReport.self, from: data))
+    }
+
+    func post(_ path: String, _ fields: [String: String]) async throws -> Data {
+        guard let url = URL(string: "https://m.48.ie/ws/" + path) else { throw APIError.invalid }
+        var body: [String: Any] = fields
+        if path.hasPrefix("v1/") {
+            let appKey = Self.appKey
+            guard !appKey.isEmpty else { throw APIError.missingAppKey }
+            // The API uses the patch component of 5.2.5, not the package build ID.
+            let os = ProcessInfo.processInfo.operatingSystemVersion
+            body["VersionInfo"] = [
+                "AppKey": appKey, "BuildVersionNumber": 5, "MajorVersionNumber": 5,
+                "MinorVersionNumber": 2, "OperatingSystem": "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+                "Platform": "Mac", "UserAgent": ""
+            ]
+        }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalid }
+        try Self.validate(data, status: http.statusCode, isBalance: path == "v1/http/GetCurrentBalance")
+        return data
+    }
+
+    static func validate(_ data: Data, status: Int, isBalance: Bool = false) throws {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let fault = object?["FaultCode"]
+        if fault as? String == "1003" || fault as? Int == 1003 {
+            throw APIError.unknownClient
+        }
+        if isBalance && [401, 403].contains(status) {
+            throw APIError.unauthorized
+        }
+        let code = (object?["ErrorCode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failed = object?["success"] as? Bool == false || object?["errors"] as? Bool == true
+        if !(200..<300).contains(status) || failed || (code != nil && code != "" && code != "0") {
+            // Show only the API's designated message, never the raw response or request URL.
+            let detail = (object?["Message"] ?? object?["message"]) as? String
+            throw APIError.response(status, detail.map { String($0.prefix(180)) })
+        }
+        if !data.isEmpty && object == nil { throw APIError.invalid }
+    }
+
+    func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .custom { keys in
+            let key = keys.last?.stringValue ?? ""
+            return Field(stringValue: key.prefix(1).lowercased() + key.dropFirst())
+        }
+        return try decoder.decode(type, from: data)
+    }
+
+    private struct Field: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+@Observable @MainActor
+final class Account {
+    enum Phase { case login, verification, dashboard }
+    private var api = My48()
+    private let mfa = "panda/public/users/generate-mfa-code"
+    private var token = ""
+    var email = ""
+    var password = ""
+    var code = ""
+    private(set) var phase = Phase.login
+    private(set) var busy = false
+    private(set) var message: LocalizedStringResource?
+    private(set) var balance: Balance?
+    private(set) var updated: Date?
+
+    private(set) var report: UsageReport.Summary?
+    private(set) var historyFailed = false
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+
+    private func refreshHistory() {
+        historyTask?.cancel()
+        historyFailed = false
+        historyTask = Task { [weak self, api, token] in
+            do {
+                let result = try await api.usageHistory(token: token)
+                guard !Task.isCancelled else { return }
+                self?.report = result
+            } catch {
+                if !Task.isCancelled { self?.historyFailed = true }
+            }
+        }
+    }
+
+    private(set) var history = UsageHistory.load()
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(900))
+                guard let self, self.phase == .dashboard else { return }
+                self.submit()
+            } catch { return }
+        }
+    }
+
+    func checkAlerts() async {
+        guard UserDefaults.standard.bool(forKey: "balanceAlerts"), let balance else { return }
+        let session = token
+        do {
+            if let fraction = balance.fraction, fraction <= 0.1, !history.lowSent {
+                try await BalanceAlerts.send(String(localized: "You have 10% or less of your data left."), id: "low")
+                guard session == token else { return }
+                history.lowSent = true
+                history.save()
+            }
+            if let days = balance.daysLeft, (0...2).contains(days), !history.expirySent {
+                let body = balance.recurrenceEnabled == true
+                    ? String(localized: "Your plan renews within two days.")
+                    : String(localized: "Your plan expires within two days.")
+                try await BalanceAlerts.send(body, id: "expiry")
+                guard session == token else { return }
+                history.expirySent = true
+                history.save()
+            }
+        } catch {
+            if session == token { message = "Couldn’t send a balance alert. Check Notifications in System Settings." }
+        }
+    }
+
+    private var sessionSaved = false
+
+    init() {
+        do {
+            if let saved = try SessionStore.load() {
+                token = saved
+                sessionSaved = true
+                phase = .dashboard
+                Task { [weak self] in
+                    if self?.phase == .dashboard { self?.submit() }
+                }
+            }
+        } catch {
+            message = "Couldn’t read the saved session from Keychain. Please sign in again."
+        }
+    }
+
+    func signOut() {
+        guard !busy else { return }
+        refreshTask?.cancel()
+        historyTask?.cancel()
+        report = nil
+        historyFailed = false
+        history = UsageHistory()
+        history.save()
+        let clearSession = phase == .dashboard
+        sessionSaved = false
+        api = My48()
+        token = ""
+        email = ""
+        password = ""
+        code = ""
+        balance = nil
+        updated = nil
+        message = nil
+        phase = .login
+        if clearSession {
+            do {
+                try SessionStore.remove()
+            } catch {
+                message = "Couldn’t remove the saved session. Delete “My48 session” in Keychain Access before reopening the app."
+            }
+        }
+    }
+
+    func submit(resend: Bool = false) {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        Task {
+            defer {
+                busy = false
+                if phase == .dashboard { scheduleRefresh() }
+            }
+            do {
+                switch phase {
+                case .login:
+                    email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let credentials = ["Username": email, "Password": password, "TrustedToken": ""]
+                    password = ""
+                    let data = try await api.post("v1/http/Login", credentials)
+                    let login = try api.decode(Login.self, from: data)
+                    guard let session = login.sessionToken, !session.isEmpty else {
+                        throw APIError.missingSession
+                    }
+                    token = session
+                    if login.isTrusted == false {
+                        phase = .verification
+                        try await sendCode()
+                        return
+                    }
+                case .verification:
+                    if resend {
+                        try await sendCode()
+                        return
+                    }
+                    guard !code.isEmpty, code.allSatisfy({ $0.isLetter || $0.isNumber }),
+                          let encoded = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+                    else { throw APIError.rejected }
+                    // Verification confirms the original session. Device trust is separate.
+                    _ = try await api.post("\(mfa)/verify/\(encoded)?force=false", ["email": email])
+                    code = ""
+                case .dashboard:
+                    break
+                }
+                phase = .dashboard
+                let data = try await api.post("v1/http/GetCurrentBalance", ["SessionToken": token])
+                let result = try api.decode(Balance.self, from: data)
+                guard result.main != nil || result.leftData != nil || result.leftMinutes != nil ||
+                        result.leftText != nil || result.isUnlimited == true else { throw APIError.invalid }
+                balance = result
+                updated = .now
+                refreshHistory()
+                history.record(used: result.usedData, expiry: result.expiryDate, at: .now)
+                history.save()
+                await checkAlerts()
+                // Persist only after verification and a successful authenticated request.
+                if !sessionSaved {
+                    do {
+                        try SessionStore.save(token)
+                        sessionSaved = true
+                    } catch {
+                        message = "Couldn’t save your session in Keychain. Refresh to try again."
+                    }
+                }
+            } catch APIError.unauthorized where phase == .dashboard {
+                busy = false
+                signOut()
+                if message == nil { message = "Session expired. Please sign in again." }
+            } catch APIError.missingAppKey {
+                message = "Set MY48_APP_KEY in the Xcode scheme’s Run environment and relaunch the app."
+            } catch APIError.unknownClient {
+                message = "48.ie rejected this app or device (1003). Check that MY48_APP_KEY is registered for this platform and version."
+            } catch APIError.response(let status, let detail) {
+                let number = String(status)
+                if detail?.localizedCaseInsensitiveContains("Unknown Device or Application") == true {
+                    message = "48.ie doesn’t recognize this app or device (HTTP \(number)). Check the app’s client registration."
+                } else if let detail, !detail.isEmpty {
+                    message = "48.ie (HTTP \(number)) — \(detail)"
+                } else if status == 429 {
+                    message = "Too many requests. Wait before trying again."
+                } else {
+                    message = "48.ie rejected the request (HTTP \(number))."
+                }
+            } catch APIError.missingSession {
+                message = "48.ie didn’t return a session token. Please sign in again."
+            } catch let error as URLError {
+                message = "\(error.localizedDescription)"
+            } catch {
+                switch phase {
+                case .login: message = "Couldn’t read the sign-in response from 48.ie."
+                case .verification: message = "Verification failed. Check your code or request a new one."
+                case .dashboard: message = "Couldn’t update your balance. Refresh or sign in again."
+                }
+            }
+        }
+    }
+
+    private func sendCode() async throws {
+        code = ""
+        _ = try await api.post(mfa, ["email": email])
+        message = "Check your email for a verification code."
+    }
+}
