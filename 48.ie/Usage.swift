@@ -161,6 +161,12 @@ struct UsageReport: Decodable {
         let days: [UsageHistory.Day]
         let incomplete: Bool
 
+        func hasRecentRoaming(now: Date = .now) -> Bool {
+            guard let latest = entries.first(where: { $0.event.roaming != nil }),
+                  let date = latest.date, (0..<86400).contains(now.timeIntervalSince(date)) else { return false }
+            return latest.event.roaming == true
+        }
+
         func projectedRemaining(left: Double, daysLeft: Int, now: Date = .now) -> Double? {
             guard !incomplete, daysLeft >= 0 else { return nil }
             let calendar = Calendar.current

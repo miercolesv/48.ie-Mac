@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+app=${1:?Pass the path to the exported and notarized My48 app}
+tools=${2:?Pass the path to the Sparkle distribution bin directory}
+plist="$app/Contents/Info.plist"
+version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist")
+build=$(/usr/bin/plutil -extract CFBundleVersion raw "$plist")
+case "$version-$build" in
+    *[!0-9.-]*) echo "Expected numeric version and build numbers." >&2; exit 1 ;;
+esac
+if [ -e "$app/Contents/Resources/My48AppKey.txt" ]; then
+    echo "Remove the local client key from the release build before distribution." >&2
+    exit 1
+fi
+/usr/bin/codesign --verify --deep --strict "$app"
+/usr/sbin/spctl --assess --type execute "$app"
+public=$(/usr/bin/plutil -extract SUPublicEDKey raw "$plist")
+if [ "$("$tools/generate_keys" --account My48 -p)" != "$public" ]; then
+    echo "The update signing key does not match the app." >&2
+    exit 1
+fi
+tag="v$version-$build"
+out="$PWD/Updates/$tag"
+mkdir -p "$PWD/Updates"
+mkdir "$out"
+/usr/bin/ditto -c -k --keepParent "$app" "$out/My48-$build.zip"
+"$tools/generate_appcast" --account My48 \
+    --download-url-prefix "https://github.com/miercolesv/48.ie-Mac/releases/download/$tag/" "$out"
+echo "Prepared $out for GitHub release $tag. Nothing has been published."

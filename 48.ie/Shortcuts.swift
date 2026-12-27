@@ -1,14 +1,17 @@
 import AppKit
+import Sparkle
 import Carbon.HIToolbox
 import Observation
 
 @MainActor @Observable
 final class My48Shortcuts: NSObject, NSApplicationDelegate {
     static let events = ShortcutEvents()
+    static let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     private var keys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.updates.startUpdater()
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             guard let event else { return OSStatus(eventNotHandledErr) }
