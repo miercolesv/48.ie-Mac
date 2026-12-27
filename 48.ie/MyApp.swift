@@ -46,6 +46,10 @@ struct MyApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        Settings {
+            Preferences(account: account)
+        }
+
         Window("My48", id: "dashboard") {
             ContentView(account: account)
         }

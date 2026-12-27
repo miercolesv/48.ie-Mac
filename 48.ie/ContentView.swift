@@ -6,7 +6,6 @@ import UserNotifications
 
 struct ContentView: View {
     let account: Account
-    @State private var preferences = false
     private enum Section { case overview, usage, roaming, payments }
     @State private var section = Section.overview
     var inSignInWindow = false
@@ -40,10 +39,12 @@ struct ContentView: View {
                     .help(account.profiles.first(where: { $0.id == account.profileID })?.name ?? String(localized: "Accounts"))
                 }
                 if account.phase == .dashboard {
-                    Button("Preferences", systemImage: "gearshape") { preferences.toggle() }
-                        .labelStyle(.iconOnly)
-                        .keyboardShortcut(",")
-                        .popover(isPresented: $preferences) { Preferences(account: account) }
+                    SettingsLink {
+                        Label("Preferences", systemImage: "gearshape")
+                    }
+                    .labelStyle(.iconOnly)
+                    .keyboardShortcut(",")
+                    .help("Preferences")
                 }
                 if account.busy {
                     ProgressView().controlSize(.small)
@@ -464,7 +465,7 @@ private struct MonthlyGraph: View {
     }
 }
 
-private struct Preferences: View {
+struct Preferences: View {
     let account: Account
     @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
     @AppStorage("balanceAlerts") private var alerts = false
@@ -474,7 +475,6 @@ private struct Preferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Preferences").font(.headline)
             Toggle("Automatic updates", isOn: Binding(
                 get: { My48Shortcuts.updates.updater.automaticallyChecksForUpdates },
                 set: { enabled in
@@ -537,7 +537,7 @@ private struct Preferences: View {
         }
         .toggleStyle(.switch)
         .padding()
-        .frame(width: 270)
+        .frame(width: 380)
     }
 }
 

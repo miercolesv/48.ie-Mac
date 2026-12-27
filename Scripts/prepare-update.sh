@@ -9,7 +9,8 @@ build=$(/usr/bin/plutil -extract CFBundleVersion raw "$plist")
 case "$version-$build" in
     *[!0-9.-]*) echo "Expected numeric version and build numbers." >&2; exit 1 ;;
 esac
-if [ -e "$app/Contents/Resources/My48AppKey.txt" ]; then
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [ -e "$app/Contents/Resources/My48AppKey.txt" ] || [ -e "$root/48.ie/LocalConfiguration.swift" ]; then
     echo "Remove the local client key from the release build before distribution." >&2
     exit 1
 fi

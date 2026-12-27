@@ -37,7 +37,7 @@ You need a Mac running macOS 27.2 or later, an Xcode version that supports the p
 3. Configure signing for your Mac if Xcode requests it, then press **⌘R**.
 4. Click **48** in the menu bar, sign in and complete verification if prompted. The app runs without a Dock icon.
 
-For launches outside Xcode, put the key on one line in `48.ie/My48AppKey.txt` before building. The environment variable takes precedence. The file is Git-ignored, but anyone with the built app can read bundled resources. Keep keys and personal schemes out of commits and distributed builds.
+For local launches outside Xcode, you can supply `static var clientID: String` in an extension of `LocalConfiguration` in the Git-ignored file `48.ie/LocalConfiguration.swift`. The environment variable takes precedence. Compiled identifiers can be recovered from the app. Use a clean checkout for distribution.
 
 ## Keyboard shortcuts
 

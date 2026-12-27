@@ -92,6 +92,17 @@ private enum APIError: Error {
     case missingSession
 }
 
+// A local extension can supply the identifier. Public checkouts use the environment.
+protocol ClientConfiguration {
+    static var clientID: String { get }
+}
+
+extension ClientConfiguration {
+    static var clientID: String { "" }
+}
+
+enum LocalConfiguration: ClientConfiguration {}
+
 private struct My48 {
     private let session = URLSession(configuration: .ephemeral)
     private static let appKey: String = {
@@ -99,9 +110,7 @@ private struct My48 {
             .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return override
         }
-        guard let url = Bundle.main.url(forResource: "My48AppKey", withExtension: "txt"),
-              let key = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        return key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LocalConfiguration.clientID
     }()
 
     func usageHistory(token: String) async throws -> UsageReport.Summary {
