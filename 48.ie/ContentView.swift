@@ -39,12 +39,13 @@ struct ContentView: View {
                     .help(account.profiles.first(where: { $0.id == account.profileID })?.name ?? String(localized: "Accounts"))
                 }
                 if account.phase == .dashboard {
-                    SettingsLink {
-                        Label("Preferences", systemImage: "gearshape")
+                    Button("Settings", systemImage: "gearshape") {
+                        openWindow(id: "settings")
+                        NSApplication.shared.activate()
                     }
                     .labelStyle(.iconOnly)
                     .keyboardShortcut(",")
-                    .help("Preferences")
+                    .help("Settings (⌘,)")
                 }
                 if account.busy {
                     ProgressView().controlSize(.small)

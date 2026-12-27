@@ -26,11 +26,11 @@ The four tabs below show sample account data in light and dark mode. Select an i
 - **Usage** — Select a day on the monthly graph to inspect usage. When volumes lack recognizable units, the graph can show event counts.
 - **Roaming** — Check your EU allowance, daily budget and reported roaming activity.
 - **Payments** — Compare monthly and yearly spending estimates. Open an invoice or select several, preview the combined PDF and press **⌘S** to save it.
-- **Preferences** — Customize the menu bar, launch at login and enable alerts for low data or upcoming renewal.
+- **Settings** — Customize the menu bar, launch at login and enable alerts for low data or upcoming renewal.
 
 ## Build and run
 
-**macOS 14.0 Sonoma or later · Intel and Apple Silicon.** The current project builds a universal app for both architectures. The original `v1.0-1` source release targets macOS 15.6. For Sonoma or earlier Sequoia versions, [download the current source](https://github.com/miercolesv/48.ie-Mac/archive/refs/heads/main.zip).
+**macOS 14.0 Sonoma or later · Intel and Apple Silicon.** The current project builds a universal app for both architectures. [Download the latest release](https://github.com/miercolesv/48.ie-Mac/releases/latest) and build it in Xcode.
 
 Building requires an Xcode version that supports the `project.xcproj` format. The build Mac may need a newer macOS version than the Mac that runs the app. You also need a 48.ie account and an authorized client key.
 
@@ -45,7 +45,7 @@ For local launches outside Xcode, you can supply `static var clientID: String` i
 
 Use the Accounts menu to add or switch accounts. Only the active account refreshes, sends alerts and answers Siri. Signing out removes that account and returns to the next saved account. Existing sessions without an email appear as **Original account**.
 
-**Smart** is the default menu bar mode. It shows the EU allowance when the latest usage record with a roaming flag is less than 24 hours old and says you are roaming. Otherwise the menu shows domestic data. You can change the display in Preferences. Reporting can lag behind travel. My48 does not request location access.
+**Smart** is the default menu bar mode. It shows the EU allowance when the latest usage record with a roaming flag is less than 24 hours old and says you are roaming. Otherwise the menu shows domestic data. You can change the display in Settings. Reporting can lag behind travel. My48 does not request location access.
 
 Ask Siri “Check my data with My48” or use **Check Data Balance** in Shortcuts. The answer includes the time of the reading. Hover, click or drag on a graph to inspect a day or billing period and compare it with the preceding period when available.
 
@@ -56,15 +56,15 @@ Ask Siri “Check my data with My48” or use **Check Data Balance** in Shortcut
 | Open My48 | ⌥⌘4 | System-wide while running |
 | Refresh balance | ⌃⌥⌘4 | System-wide while signed in |
 | Refresh | ⌘R | Dashboard |
-| Preferences | ⌘, | Dashboard |
+| Settings | ⌘, | Dashboard |
 | Save PDF | ⌘S | Invoice preview |
 | Quit | ⌘Q | My48 |
 
-Preferences shows whether macOS registered the global shortcuts.
+Settings shows whether macOS registered the global shortcuts.
 
 ## Updates
 
-Sparkle checks the latest GitHub release for a signed update daily. Preferences includes a manual check and an automatic update switch. The feed requires a published release with an `appcast.xml` asset.
+Sparkle checks the latest GitHub release for a signed update daily. Settings includes a manual check and an automatic update switch. The feed requires a published release with an `appcast.xml` asset.
 
 For maintainers, increment the build number, export a Developer ID signed and notarized app without the local key, and run `sh Scripts/prepare-update.sh /path/to/48.ie.app /path/to/Sparkle/bin` on the signing Mac. The script uses the **My48** signing key in Keychain. Upload the generated ZIP and appcast together under the printed GitHub release tag. Keep the signing key private and backed up. Forks should replace the feed URL, download prefix and public key before distributing their own builds.
 

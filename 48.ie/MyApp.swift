@@ -60,10 +60,6 @@ private struct MyApp<Windows: WindowScenes>: App {
         }
         .menuBarExtraStyle(.window)
 
-        Settings {
-            Preferences(account: account)
-        }
-
         Windows()
     }
 }
@@ -93,6 +89,11 @@ private struct My48Windows: WindowScenes {
         .onChange(of: My48Shortcuts.events.refresh) {
             if account.phase == .dashboard { account.submit() }
         }
+
+        Window("My48 Settings", id: "settings") {
+            Preferences(account: account)
+        }
+        .windowResizability(.contentSize)
 
         Window("Invoice", id: "invoice") {
             InvoiceView(account: account)
