@@ -1,14 +1,14 @@
 import SwiftUI
 
 enum MenuDisplay: String {
-    case remaining, percentage, days, icon
+    case smart, remaining, percentage, days, icon
 }
 
 @main
 struct MyApp: App {
     @NSApplicationDelegateAdaptor(My48Shortcuts.self) private var shortcuts
     @Environment(\.openWindow) private var openWindow
-    @State private var account = Account()
+    @State private var account = Account.shared
 
     @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
 
@@ -19,6 +19,13 @@ struct MyApp: App {
             if let balance = account.balance {
                 let symbol = account.cached ? "clock" : "antenna.radiowaves.left.and.right"
                 switch display {
+                case .smart:
+                    if account.isRoaming, let roaming = balance.leftFupData {
+                        Label(dataSize(roaming), systemImage: account.cached ? "clock" : "globe.europe.africa")
+                            .labelStyle(.titleAndIcon)
+                    } else {
+                        Label(balance.remainingLabel, systemImage: symbol).labelStyle(.titleAndIcon)
+                    }
                 case .icon:
                     Image(systemName: symbol).accessibilityLabel("My48")
                 case .percentage:

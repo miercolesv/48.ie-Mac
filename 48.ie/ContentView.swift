@@ -1,12 +1,13 @@
 import SwiftUI
 import Charts
+import Sparkle
 import ServiceManagement
 import UserNotifications
 
 struct ContentView: View {
     let account: Account
     @State private var preferences = false
-    private enum Section { case overview, usage, payments }
+    private enum Section { case overview, usage, roaming, payments }
     @State private var section = Section.overview
     var inSignInWindow = false
     @Environment(\.openWindow) private var openWindow
@@ -18,9 +19,30 @@ struct ContentView: View {
                 Label("My48", systemImage: "antenna.radiowaves.left.and.right")
                     .font(.headline)
                 Spacer()
+                if !account.profiles.isEmpty {
+                    Menu {
+                        ForEach(account.profiles) { profile in
+                            Button {
+                                account.switchAccount(to: profile.id)
+                            } label: {
+                                Label(profile.name, systemImage: profile.id == account.profileID ? "checkmark" : "person")
+                            }
+                        }
+                        Divider()
+                        Button("Add account…", systemImage: "person.badge.plus") { account.addAccount() }
+                    } label: {
+                        Label("Accounts", systemImage: "person.crop.circle")
+                    }
+                    .labelStyle(.iconOnly)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(account.busy)
+                    .help(account.profiles.first(where: { $0.id == account.profileID })?.name ?? String(localized: "Accounts"))
+                }
                 if account.phase == .dashboard {
                     Button("Preferences", systemImage: "gearshape") { preferences.toggle() }
                         .labelStyle(.iconOnly)
+                        .keyboardShortcut(",")
                         .popover(isPresented: $preferences) { Preferences(account: account) }
                 }
                 if account.busy {
@@ -28,7 +50,8 @@ struct ContentView: View {
                 } else if account.phase == .dashboard {
                     Button("Refresh", systemImage: "arrow.clockwise") { account.submit() }
                         .labelStyle(.iconOnly)
-                        .help("Refresh balance")
+                        .keyboardShortcut("r")
+                        .help("Refresh balance (⌘R)")
                 }
             }
             .buttonStyle(.borderless)
@@ -47,12 +70,15 @@ struct ContentView: View {
                 Picker("View", selection: $section) {
                     Text("Overview").tag(Section.overview)
                     Text("Usage").tag(Section.usage)
+                    Text("Roaming").tag(Section.roaming)
                     Text("Payments").tag(Section.payments)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 if section == .payments {
                     PaymentsView(account: account).frame(height: 324)
+                } else if section == .roaming {
+                    RoamingView(balance: balance, account: account)
                 } else if section == .usage {
                     UsageView(account: account)
                         .frame(height: 324)
@@ -67,8 +93,8 @@ struct ContentView: View {
             }
             Divider()
             HStack {
-                if account.phase != .login {
-                    Button(account.phase == .verification ? "Cancel" : "Sign out") {
+                if account.phase != .login || !account.profiles.isEmpty {
+                    Button(account.phase == .dashboard ? "Sign out" : "Cancel") {
                         account.signOut()
                     }
                     .disabled(account.busy)
@@ -90,9 +116,11 @@ struct ContentView: View {
             }
             .buttonStyle(.borderless)
         }
+        .id(account.profileID)
         .padding(16)
-        .frame(width: 344)
+        .frame(width: account.phase == .dashboard ? 392 : 344)
         .onChange(of: account.phase) { section = .overview }
+        .onChange(of: account.profileID) { section = .overview }
         .onChange(of: account.updated) { _, updated in
             if inSignInWindow && updated != nil {
                 dismissWindow(id: "sign-in")
@@ -172,6 +200,9 @@ private struct Dashboard: View {
             }
             Divider()
             VStack(spacing: 8) {
+                if balance.isUnlimited != true, let budget = balance.dailyBudget(balance.leftData) {
+                    LabeledContent("Daily budget", value: dataSize(budget))
+                }
                 if let roaming = balance.leftFupData {
                     LabeledContent("EU roaming left", value: dataSize(roaming))
                 }
@@ -285,10 +316,63 @@ private struct UsageView: View {
 
 }
 
+private struct RoamingView: View {
+    let balance: Balance
+    let account: Account
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("EU roaming", systemImage: "globe.europe.africa").font(.headline)
+            if let left = balance.leftFupData {
+                Text("\(dataSize(left)) left").font(.title2.bold())
+                if let limit = balance.maxFupData, limit > 0 {
+                    ProgressView(value: min(max(left / limit, 0), 1))
+                        .accessibilityLabel("EU roaming remaining")
+                    LabeledContent("Allowance", value: dataSize(limit))
+                }
+                if let used = balance.usedFupData {
+                    LabeledContent("Used", value: dataSize(used))
+                }
+                if let budget = balance.dailyBudget(left) {
+                    LabeledContent("Daily budget", value: dataSize(budget))
+                }
+                if let days = balance.daysLeft {
+                    LabeledContent("Days left", value: days.formatted())
+                }
+            } else {
+                Text("EU roaming allowance unavailable.").foregroundStyle(.secondary)
+            }
+            Divider()
+            if let report = account.report {
+                let roaming = report.entries.filter { $0.event.roaming == true }
+                let records = roaming.filter { $0.event.kilobytes != nil }
+                let grouped = Dictionary(grouping: records) {
+                    Calendar.current.startOfDay(for: $0.date ?? .now)
+                }
+                let days = grouped.map { date, entries in
+                    UsageHistory.Day(id: date, amount: entries.compactMap { $0.event.kilobytes }.reduce(0, +))
+                }.sorted { $0.id < $1.id }
+                if roaming.isEmpty {
+                    Text("No roaming events reported in the past month.").foregroundStyle(.secondary)
+                } else {
+                    Text("All roaming activity").font(.headline)
+                    MonthlyGraph(days: days, entries: roaming)
+                }
+            } else if account.loadingHistory {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("Roaming history unavailable.").foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+    }
+}
+
 private struct MonthlyGraph: View {
     let days: [UsageHistory.Day]
     let entries: [UsageReport.Entry]
     @State private var selection: Date?
+    @State private var hover: Date?
 
     var body: some View {
         let calendar = Calendar.current
@@ -298,7 +382,7 @@ private struct MonthlyGraph: View {
         let counts = days.isEmpty
         let points = counts ? eventCounts : days
         let visible = points.filter { $0.id >= start && $0.id < end }
-        let selected = selection.map { calendar.startOfDay(for: $0) }
+        let selected = (hover ?? selection).map { calendar.startOfDay(for: $0) }
         let total = visible.filter { selected == nil || $0.id == selected }.map(\.amount).reduce(0, +)
         let divisor = (visible.map(\.amount).max() ?? 0) >= 1_048_576 ? 1_048_576.0 : 1024.0
         VStack(alignment: .leading, spacing: 8) {
@@ -317,6 +401,19 @@ private struct MonthlyGraph: View {
             }
             .font(.headline)
             .monospacedDigit()
+            Group {
+                if let selected, let prior = calendar.date(byAdding: .day, value: -1, to: selected),
+                   let previous = visible.first(where: { $0.id == prior }),
+                   visible.contains(where: { $0.id == selected }) {
+                    let difference = total - previous.amount
+                    let amount = counts ? Int(abs(difference)).formatted() : dataSize(abs(difference))
+                    Text("Change from previous day \(difference >= 0 ? "+" : "−")\(amount)")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Hover to inspect a day or click to select it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Chart(visible) { day in
                 BarMark(
                     x: .value("Day", day.id, unit: .day),
@@ -328,7 +425,7 @@ private struct MonthlyGraph: View {
                 .accessibilityValue(counts ? Int(day.amount).formatted() : dataSize(day.amount))
             }
             .chartXScale(domain: start...end)
-            .chartXSelection(value: $selection)
+            .inspectDates($hover, selection: $selection)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .day, count: 7)) {
                     AxisValueLabel(format: .dateTime.day().month(.abbreviated))
@@ -342,7 +439,7 @@ private struct MonthlyGraph: View {
                     Text(divisor == 1024 ? "Daily data (MB)" : "Daily data (GB)")
                 }
                 Spacer()
-                if selected != nil {
+                if selection != nil {
                     Button("Show month") { selection = nil }.buttonStyle(.link)
                 }
             }
@@ -371,7 +468,22 @@ private struct Preferences: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Preferences").font(.headline)
+            Toggle("Automatic updates", isOn: Binding(
+                get: { My48Shortcuts.updates.updater.automaticallyChecksForUpdates },
+                set: { enabled in
+                    My48Shortcuts.updates.updater.automaticallyChecksForUpdates = enabled
+                    My48Shortcuts.updates.updater.automaticallyDownloadsUpdates = enabled
+                }
+            ))
+            Button("Check for Updates…") {
+                My48Shortcuts.updates.checkForUpdates(nil)
+            }
+            Divider()
+            LabeledContent("Open My48", value: My48Shortcuts.events.registered.contains(1) ? "⌥⌘4" : String(localized: "Unavailable"))
+            LabeledContent("Refresh balance", value: My48Shortcuts.events.registered.contains(2) ? "⌃⌥⌘4" : String(localized: "Unavailable"))
+            Divider()
             Picker("Menu bar", selection: $display) {
+                Text("Smart (home or roaming)").tag(MenuDisplay.smart)
                 Text("Data remaining").tag(MenuDisplay.remaining)
                 Text("Percentage").tag(MenuDisplay.percentage)
                 Text("Days left").tag(MenuDisplay.days)
@@ -419,5 +531,33 @@ private struct Preferences: View {
         .toggleStyle(.switch)
         .padding()
         .frame(width: 270)
+    }
+}
+
+extension View {
+    func inspectDates(_ hover: Binding<Date?>, selection: Binding<Date?>) -> some View {
+        chartOverlay { proxy in
+            GeometryReader { geometry in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { point in
+                        guard let frame = proxy.plotFrame, geometry[frame].contains(point) else { return }
+                        selection.wrappedValue = proxy.value(atX: point.x - geometry[frame].minX, as: Date.self)
+                    }
+                    .gesture(DragGesture(minimumDistance: 3).onChanged { drag in
+                        guard let frame = proxy.plotFrame, geometry[frame].contains(drag.location) else { return }
+                        selection.wrappedValue = proxy.value(atX: drag.location.x - geometry[frame].minX, as: Date.self)
+                    })
+                    .onContinuousHover { phase in
+                        guard case .active(let point) = phase, let frame = proxy.plotFrame,
+                              geometry[frame].contains(point) else {
+                            hover.wrappedValue = nil
+                            return
+                        }
+                        hover.wrappedValue = proxy.value(atX: point.x - geometry[frame].minX, as: Date.self)
+                    }
+
+            }
+        }
     }
 }

@@ -1,8 +1,11 @@
 import Foundation
 import Observation
 import Security
+import PDFKit
 
 private struct SavedSession: Codable {
+    var profileID: String? = nil
+    var email: String? = nil
     let token: String
     let balance: Balance?
     let updated: Date?
@@ -17,24 +20,32 @@ private enum SessionStore {
         ]
     }
 
-    static func load() throws -> SavedSession? {
+    static func load() throws -> [SavedSession] {
         var request = query
         request[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data,
-              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
-            throw StoreError.unavailable
-        }
-        if token.hasPrefix("{") {
-            return try JSONDecoder().decode(SavedSession.self, from: data)
-        }
-        // Older installations stored the session token alone.
-        return SavedSession(token: token, balance: nil, updated: nil)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let data = item as? Data else { throw StoreError.unavailable }
+        return try decode(data)
     }
 
-    static func save(_ session: SavedSession) throws {
+    static func decode(_ data: Data) throws -> [SavedSession] {
+        guard let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+            throw StoreError.unavailable
+        }
+        if token.hasPrefix("[") {
+            return try JSONDecoder().decode([SavedSession].self, from: data)
+        }
+        if token.hasPrefix("{") {
+            return [try JSONDecoder().decode(SavedSession.self, from: data)]
+        }
+        // Older installations stored the session token alone.
+        return [SavedSession(token: token, balance: nil, updated: nil)]
+    }
+
+    static func save(_ session: [SavedSession]) throws {
+        if session.isEmpty { try remove(); return }
         let data = try JSONEncoder().encode(session)
         let value = [kSecValueData as String: data]
         var item = query
@@ -58,7 +69,13 @@ private enum SessionStore {
 
 struct Balance: Codable {
     let main, leftData, maxData, usedData, leftFupData, carryoverData: Double?
+    let maxFupData, usedFupData: Double?
     let leftMinutes, leftMobileMinutes, daysLeft: Int?
+
+    func dailyBudget(_ remaining: Double?) -> Double? {
+        guard let remaining, remaining >= 0, let daysLeft, daysLeft >= 0 else { return nil }
+        return remaining / Double(max(1, daysLeft))
+    }
     let leftText, currentMembership, expiryDate: String?
     let isUnlimited, recurrenceEnabled: Bool?
 }
@@ -202,7 +219,7 @@ final class Account {
         }
     }
 
-    private(set) var history = UsageHistory.load()
+    private(set) var history = UsageHistory()
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
     private func scheduleRefresh() {
@@ -221,19 +238,19 @@ final class Account {
         let session = token
         do {
             if let fraction = balance.fraction, fraction <= 0.1, !history.lowSent {
-                try await BalanceAlerts.send(String(localized: "You have 10% or less of your data left."), id: "low")
+                try await BalanceAlerts.send(String(localized: "You have 10% or less of your data left."), id: "low-\(profileID)")
                 guard session == token else { return }
                 history.lowSent = true
-                history.save()
+                history.save(for: profileID)
             }
             if let days = balance.daysLeft, (0...2).contains(days), !history.expirySent {
                 let body = balance.recurrenceEnabled == true
                     ? String(localized: "Your plan renews within two days.")
                     : String(localized: "Your plan expires within two days.")
-                try await BalanceAlerts.send(body, id: "expiry")
+                try await BalanceAlerts.send(body, id: "expiry-\(profileID)")
                 guard session == token else { return }
                 history.expirySent = true
-                history.save()
+                history.save(for: profileID)
             }
         } catch {
             if session == token { message = "Couldn’t send a balance alert. Check Notifications in System Settings." }
@@ -242,33 +259,54 @@ final class Account {
 
     private(set) var cached = false
 
-    init() {
+    static let shared = Account()
+    private var sessions: [SavedSession] = []
+    private var storageUnavailable = false
+    private(set) var profileID = UUID().uuidString
+
+    struct Profile: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    var profiles: [Profile] {
+        sessions.map { Profile(id: $0.profileID ?? "legacy", name: $0.email ?? String(localized: "Original account")) }
+    }
+
+    var isRoaming: Bool {
+        report?.hasRecentRoaming() == true
+    }
+
+    private init() {
         do {
-            if let saved = try SessionStore.load() {
-                token = saved.token
-                balance = saved.balance
-                updated = saved.updated
-                cached = balance != nil
-                phase = .dashboard
-                Task { [weak self] in
-                    if self?.phase == .dashboard { self?.submit() }
-                }
-            }
+            sessions = try SessionStore.load()
+            if let saved = sessions.first { restore(saved) }
         } catch {
-            message = "Couldn’t read the saved session from Keychain. Please sign in again."
+            storageUnavailable = true
+            message = "Couldn’t read the saved accounts from Keychain."
         }
     }
 
-    func signOut() {
-        guard !busy else { return }
+    private func restore(_ saved: SavedSession) {
+        profileID = saved.profileID ?? "legacy"
+        history = UsageHistory.load(for: profileID)
+        token = saved.token
+        email = saved.email ?? ""
+        balance = saved.balance
+        updated = saved.updated
+        cached = balance != nil
+        phase = .dashboard
+        submit()
+    }
+
+    private func reset() {
         refreshTask?.cancel()
         historyTask?.cancel()
         loadingHistory = false
         report = nil
         historyFailed = false
         history = UsageHistory()
-        history.save()
-        let clearSession = phase == .dashboard
+        profileID = UUID().uuidString
         cached = false
         invoice = nil
         api = My48()
@@ -280,28 +318,69 @@ final class Account {
         updated = nil
         message = nil
         phase = .login
-        if clearSession {
+    }
+
+    func addAccount() {
+        guard !busy else { return }
+        reset()
+    }
+
+    func switchAccount(to id: String) {
+        guard !busy, id != profileID,
+              let index = sessions.firstIndex(where: { ($0.profileID ?? "legacy") == id }) else { return }
+        var reordered = sessions
+        let next = reordered.remove(at: index)
+        reordered.insert(next, at: 0)
+        do {
+            try SessionStore.save(reordered)
+            sessions = reordered
+            reset()
+            restore(next)
+        } catch {
+            message = "Couldn’t switch accounts in Keychain."
+        }
+    }
+
+    func signOut() {
+        guard !busy else { return }
+        if phase == .dashboard {
+            let remaining = sessions.filter { ($0.profileID ?? "legacy") != profileID }
             do {
-                try SessionStore.remove()
+                try SessionStore.save(remaining)
+                sessions = remaining
+                UsageHistory.clear(for: profileID)
             } catch {
-                message = "Couldn’t remove the saved session. Delete “My48 session” in Keychain Access before reopening the app."
+                message = "Couldn’t remove this account from Keychain."
+                return
             }
         }
+        reset()
+        if let next = sessions.first { restore(next) }
     }
 
     func submit(resend: Bool = false) {
         guard !busy else { return }
         busy = true
         message = nil
+        let submittingProfile = profileID
         Task {
             defer {
-                busy = false
-                if phase == .dashboard { scheduleRefresh() }
+                if profileID == submittingProfile { busy = false }
+                if phase == .dashboard && !busy { scheduleRefresh() }
             }
             do {
                 switch phase {
                 case .login:
+                    if storageUnavailable {
+                        sessions = try SessionStore.load()
+                        storageUnavailable = false
+                    }
                     email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if sessions.contains(where: { $0.email?.lowercased() == email.lowercased() }) {
+                        password = ""
+                        message = "This account is already saved. Select it from Accounts."
+                        return
+                    }
                     let credentials = ["Username": email, "Password": password, "TrustedToken": ""]
                     password = ""
                     let data = try await api.post("v1/http/Login", credentials)
@@ -339,17 +418,21 @@ final class Account {
                 updated = .now
                 refreshHistory()
                 history.record(used: result.usedData, expiry: result.expiryDate, at: .now)
-                history.save()
+                history.save(for: profileID)
                 await checkAlerts()
                 do {
-                    try SessionStore.save(SavedSession(token: token, balance: result, updated: updated))
+                    let current = SavedSession(profileID: profileID, email: email.isEmpty ? nil : email,
+                                               token: token, balance: result, updated: updated)
+                    let saved = [current] + sessions.filter { ($0.profileID ?? "legacy") != profileID }
+                    try SessionStore.save(saved)
+                    sessions = saved
                 } catch {
                     message = "Couldn’t save your session and balance in Keychain."
                 }
             } catch APIError.unauthorized where phase == .dashboard {
                 busy = false
                 signOut()
-                if message == nil { message = "Session expired. Please sign in again." }
+                if phase == .login && message == nil { message = "Session expired. Please sign in again." }
             } catch APIError.missingAppKey {
                 message = "Set MY48_APP_KEY in the Xcode scheme’s Run environment and relaunch the app."
             } catch APIError.unknownClient {
@@ -393,13 +476,31 @@ final class Account {
         return try api.decode(PaymentHistory.self, from: data).transactions
     }
 
-    func loadInvoice(id: String) async throws {
+    func invoiceData(id: String) async throws -> Data {
         let session = token
         let data = try await api.post("v1/http/DownloadInvoiceForSingleTransaction",
                                       ["SessionToken": session, "id": id])
         guard token == session, !Task.isCancelled else { throw CancellationError() }
         guard let pdf = PaymentHistory.invoiceData(data) else { throw APIError.invalid }
-        invoice = pdf
+        return pdf
+    }
+
+    func loadInvoices(ids: [String]) async throws {
+        if ids.count == 1, let id = ids.first {
+            invoice = try await invoiceData(id: id)
+            return
+        }
+        let combined = PDFDocument()
+        for id in ids {
+            let data = try await invoiceData(id: id)
+            guard let document = PDFDocument(data: data) else { throw APIError.invalid }
+            for index in 0..<document.pageCount {
+                guard let page = document.page(at: index) else { throw APIError.invalid }
+                combined.insert(page, at: combined.pageCount)
+            }
+        }
+        guard combined.pageCount > 0, let result = combined.dataRepresentation() else { throw APIError.invalid }
+        invoice = result
     }
 
     private func sendCode() async throws {

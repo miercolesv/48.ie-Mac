@@ -16,14 +16,22 @@ struct UsageHistory: Codable {
     var lowSent = false
     var expirySent = false
 
-    static func load() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "usageHistory"),
+    private static func key(_ profile: String) -> String {
+        profile == "legacy" ? "usageHistory" : "usageHistory." + profile
+    }
+
+    static func clear(for profile: String) {
+        UserDefaults.standard.removeObject(forKey: key(profile))
+    }
+
+    static func load(for profile: String) -> Self {
+        guard let data = UserDefaults.standard.data(forKey: Self.key(profile)),
               let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return saved
     }
 
-    func save() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "usageHistory")
+    func save(for profile: String) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: Self.key(profile))
     }
 
     mutating func record(used: Double?, expiry: String?, at date: Date) {
@@ -43,7 +51,7 @@ struct UsageHistory: Codable {
             days[index].amount += delta
         } else {
             days.append(Day(id: day, amount: delta))
-            days = Array(days.suffix(7))
+            days = Array(days.suffix(31))
         }
         total += delta
         start = start ?? date
@@ -106,6 +114,7 @@ struct UsageReport: Decodable {
         let eventTime: String?
         let callTypeDescription: String?
         let volume: String?
+        var roaming: Bool? = nil
 
         var date: Date? {
             guard let eventTime else { return nil }
@@ -152,10 +161,29 @@ struct UsageReport: Decodable {
         let days: [UsageHistory.Day]
         let incomplete: Bool
 
-        init(_ report: UsageReport) {
+        func projectedRemaining(left: Double, daysLeft: Int, now: Date = .now) -> Double? {
+            guard !incomplete, daysLeft >= 0 else { return nil }
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: now)
+            // Exclude today and the oldest returned day, which may be partial.
+            guard let first = entries.compactMap(\.date).min(),
+                  let earliest = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: first)),
+                  let week = calendar.date(byAdding: .day, value: -7, to: today) else { return nil }
+            let from = max(earliest, week)
+            guard let count = calendar.dateComponents([.day], from: from, to: today).day, count > 0 else { return nil }
+            let used = days.filter { $0.id >= from && $0.id < today }.map(\.amount).reduce(0, +)
+            guard used > 0 else { return nil }
+            return left - used / Double(count) * Double(daysLeft)
+        }
+
+        init(_ report: UsageReport, now: Date = .now) {
+            let calendar = Calendar.current
+            let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            let cutoff = calendar.date(byAdding: .month, value: -1, to: end) ?? now
             let events = report.navigationResult.list
-            entries = events.enumerated().map {
-                Entry(id: $0.offset, date: $0.element.date, event: $0.element)
+            entries = events.enumerated().compactMap { index, event -> Entry? in
+                guard let date = event.date, date >= cutoff, date <= now else { return nil }
+                return Entry(id: index, date: date, event: event)
             }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
             var totals: [Date: Double] = [:]
             var partial = (report.totalElements ?? events.count) > events.count
@@ -166,7 +194,7 @@ struct UsageReport: Decodable {
                 }
                 totals[Calendar.current.startOfDay(for: date), default: 0] += amount
             }
-            days = totals.keys.sorted().suffix(7).map { UsageHistory.Day(id: $0, amount: totals[$0, default: 0]) }
+            days = totals.keys.sorted().map { UsageHistory.Day(id: $0, amount: totals[$0, default: 0]) }
             incomplete = partial
         }
     }

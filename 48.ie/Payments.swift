@@ -236,12 +236,13 @@ private struct SpendingChart: View {
     let payments: [Payment]
     @State private var yearly = false
     @State private var selected: Date?
+    @State private var hover: Date?
 
     var body: some View {
         let periods = Array(SpendingPeriod.totals(payments, yearly: yearly).suffix(yearly ? 5 : 12))
         let unit: Calendar.Component = yearly ? .year : .month
         let current = periods.first { period in
-            selected.map { Calendar.current.isDate(period.id, equalTo: $0, toGranularity: unit) } ?? false
+            (hover ?? selected).map { Calendar.current.isDate(period.id, equalTo: $0, toGranularity: unit) } ?? false
         } ?? periods.last
         VStack(alignment: .leading, spacing: 8) {
             Picker("Spending", selection: $yearly) {
@@ -256,13 +257,21 @@ private struct SpendingChart: View {
                     Spacer()
                     Text(current.amount, format: .currency(code: "EUR")).bold()
                 }
+                if let prior = Calendar.current.date(byAdding: unit, value: -1, to: current.id),
+                   let previous = periods.first(where: { $0.id == prior }) {
+                    Text("Change from previous period \((current.amount - previous.amount).formatted(.currency(code: "EUR")))")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("No previous period to compare.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Chart(periods) { period in
                     BarMark(x: .value("Period", period.id, unit: unit),
                             y: .value("EUR", NSDecimalNumber(decimal: period.amount).doubleValue))
                         .cornerRadius(3)
                         .opacity(period.id == current.id ? 1 : 0.5)
                 }
-                .chartXSelection(value: $selected)
+                .inspectDates($hover, selection: $selected)
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 5)) {
                         AxisValueLabel(format: yearly ? .dateTime.year() : .dateTime.month(.abbreviated))
