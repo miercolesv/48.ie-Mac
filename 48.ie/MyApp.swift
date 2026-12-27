@@ -4,10 +4,24 @@ enum MenuDisplay: String {
     case smart, remaining, percentage, days, icon
 }
 
+// SceneBuilder cannot branch on availability, so select the window policy at launch.
 @main
-struct MyApp: App {
+enum My48Launcher {
+    @MainActor static func main() {
+        if #available(macOS 15, *) {
+            MyApp<OnDemandWindows>.main()
+        } else {
+            MyApp<My48Windows>.main()
+        }
+    }
+}
+
+private protocol WindowScenes: Scene {
+    init()
+}
+
+private struct MyApp<Windows: WindowScenes>: App {
     @NSApplicationDelegateAdaptor(My48Shortcuts.self) private var shortcuts
-    @Environment(\.openWindow) private var openWindow
     @State private var account = Account.shared
 
     @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
@@ -50,12 +64,28 @@ struct MyApp: App {
             Preferences(account: account)
         }
 
+        Windows()
+    }
+}
+
+@available(macOS 15, *)
+private struct OnDemandWindows: WindowScenes {
+    var body: some Scene {
+        My48Windows()
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
+    }
+}
+
+private struct My48Windows: WindowScenes {
+    @Environment(\.openWindow) private var openWindow
+    private let account = Account.shared
+
+    var body: some Scene {
         Window("My48", id: "dashboard") {
             ContentView(account: account)
         }
         .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
         .onChange(of: My48Shortcuts.events.open) {
             NSApplication.shared.activate()
             openWindow(id: "dashboard")
@@ -68,14 +98,10 @@ struct MyApp: App {
             InvoiceView(account: account)
         }
         .defaultSize(width: 640, height: 800)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
 
         Window("48.ie — Sign in", id: "sign-in") {
             ContentView(account: account, inSignInWindow: true)
         }
         .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
     }
 }

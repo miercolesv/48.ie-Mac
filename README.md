@@ -30,7 +30,9 @@ The four tabs below show sample account data in light and dark mode. Select an i
 
 ## Build and run
 
-You need a Mac running macOS 27.2 or later, an Xcode version that supports the project and deployment target, a 48.ie account and a valid client key.
+**macOS 14.0 Sonoma or later · Intel and Apple Silicon.** The current project builds a universal app for both architectures. The original `v1.0-1` source release targets macOS 15.6. For Sonoma or earlier Sequoia versions, [download the current source](https://github.com/miercolesv/48.ie-Mac/archive/refs/heads/main.zip).
+
+Building requires an Xcode version that supports the `project.xcproj` format. The build Mac may need a newer macOS version than the Mac that runs the app. You also need a 48.ie account and an authorized client key.
 
 1. Open `48.ie.xcodeproj` and select the **48.ie** scheme with **My Mac** as the destination.
 2. In **Product → Scheme → Edit Scheme → Run → Arguments**, add an enabled environment variable named `MY48_APP_KEY` with your authorized client key.
