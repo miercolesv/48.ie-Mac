@@ -21,7 +21,9 @@ My48 runs on **macOS 14 Sonoma or later**, on both **Intel and Apple Silicon**. 
 3. Your remaining data replaces **48** in the menu bar. Click it whenever you want to see your full balance.
 4. Click the **gear** to open Settings. Turn on **Launch at login** if you want My48 to start when you sign in to your Mac.
 
-My48 refreshes every 15 minutes while running. Click the **refresh arrow** for a new reading. If you’re offline, check the timestamp to see when the balance was last updated.
+Choose **Settings → Balance refresh** to control how often My48 checks your plan. **Adaptive** checks every minute while the dashboard is open. In the background it checks every 5 minutes if your data balance changed at the last check or 10% or less remains, and every 30 minutes otherwise.
+
+You can also choose a fixed interval from one minute to one hour, or **Manual only**. Click the **refresh arrow** for a new reading at any time. Alerts depend on balance checks, and failed requests slow down automatic retries. If you’re offline, check the timestamp for the last successful reading.
 
 ## Take a look
 

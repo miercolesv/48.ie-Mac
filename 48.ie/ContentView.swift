@@ -6,6 +6,7 @@ import UserNotifications
 
 struct ContentView: View {
     let account: Account
+    @State private var dashboardID = UUID()
     private enum Section { case overview, usage, roaming, payments }
     @State private var section = Section.overview
     var inSignInWindow = false
@@ -136,9 +137,10 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            if account.phase == .dashboard, (account.updated ?? .distantPast).timeIntervalSinceNow < -60 {
-                account.submit()
-            }
+            if !inSignInWindow { account.setDashboard(dashboardID, visible: true) }
+        }
+        .onDisappear {
+            account.setDashboard(dashboardID, visible: false)
         }
     }
 }
@@ -269,7 +271,7 @@ private struct UsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if account.historyFailed {
-                Text("Couldn’t refresh 48.ie history. My48 will retry automatically.")
+                Text("Couldn’t load usage history. Refresh to try again.")
                     .foregroundStyle(.secondary)
             }
             if let report = account.report, !report.entries.isEmpty {
@@ -467,7 +469,7 @@ private struct MonthlyGraph: View {
 }
 
 struct Preferences: View {
-    let account: Account
+    @Bindable var account: Account
     @AppStorage("menuDisplay") private var display = MenuDisplay.smart
     @AppStorage("balanceAlerts") private var alerts = false
     @State private var launch = SMAppService.mainApp.status == .enabled
@@ -496,6 +498,23 @@ struct Preferences: View {
                 Text("Percentage").tag(MenuDisplay.percentage)
                 Text("Days left").tag(MenuDisplay.days)
                 Text("Icon only").tag(MenuDisplay.icon)
+            }
+            Picker("Balance refresh", selection: $account.refreshMode) {
+                Text("Adaptive").tag(BalanceRefresh.adaptive)
+                Text("Every minute").tag(BalanceRefresh.minute)
+                Text("Every 5 minutes").tag(BalanceRefresh.five)
+                Text("Every 10 minutes").tag(BalanceRefresh.ten)
+                Text("Every 15 minutes").tag(BalanceRefresh.fifteen)
+                Text("Every 30 minutes").tag(BalanceRefresh.thirty)
+                Text("Every hour").tag(BalanceRefresh.hourly)
+                Text("Manual only").tag(BalanceRefresh.manual)
+            }
+            if account.refreshMode == .adaptive {
+                Text("Every minute while open. In the background, every 5 minutes if data usage changes or 10% or less remains, otherwise every 30 minutes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if account.refreshMode == .manual {
+                Text("Use the refresh arrow or ask Siri for a reading. Alerts are checked when the balance updates.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Toggle("Launch at login", isOn: Binding(get: { launch }, set: { enabled in
                 notice = nil
@@ -532,7 +551,7 @@ struct Preferences: View {
                 }
             }))
             .disabled(pending)
-            Text("Get alerts at 10% data remaining and within two days of renewal or expiry. Balances refresh every 15 minutes while My48 runs.")
+            Text("Get alerts at 10% data remaining and within two days of renewal or expiry.")
                 .font(.caption).foregroundStyle(.secondary)
             if let notice { Text(notice).font(.caption) }
         }

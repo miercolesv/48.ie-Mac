@@ -187,6 +187,17 @@ private struct My48 {
     }
 }
 
+enum BalanceRefresh: Int {
+    case adaptive = -1, manual = 0, minute = 1, five = 5, ten = 10, fifteen = 15, thirty = 30, hourly = 60
+
+    func interval(visible: Bool, activeUsage: Bool, failures: Int) -> TimeInterval? {
+        guard self != .manual else { return nil }
+        let minutes = self == .adaptive ? (visible ? 1 : (activeUsage ? 5 : 30)) : rawValue
+        let retry = failures > 0 ? min(60, 5 << min(failures - 1, 4)) : 0
+        return TimeInterval(max(minutes, retry) * 60)
+    }
+}
+
 @Observable @MainActor
 final class Account {
     enum Phase { case login, verification, dashboard }
@@ -230,13 +241,38 @@ final class Account {
 
     private(set) var history = UsageHistory()
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    private var visibleDashboards = Set<UUID>()
+    private var lastAttempt: Date?
+    private var dataChanged = false
+    private var failures = 0
+    var refreshMode = (UserDefaults.standard.object(forKey: "balanceRefresh") as? Int)
+        .flatMap(BalanceRefresh.init(rawValue:)) ?? .adaptive {
+        didSet {
+            UserDefaults.standard.set(refreshMode.rawValue, forKey: "balanceRefresh")
+            scheduleRefresh()
+        }
+    }
+
+    func setDashboard(_ id: UUID, visible: Bool) {
+        if visible { visibleDashboards.insert(id) } else { visibleDashboards.remove(id) }
+        if refreshMode == .adaptive { scheduleRefresh() }
+    }
 
     private func scheduleRefresh() {
         refreshTask?.cancel()
+        guard phase == .dashboard, !busy,
+              let interval = refreshMode.interval(
+                visible: !visibleDashboards.isEmpty,
+                activeUsage: dataChanged || (balance?.fraction ?? 1) <= 0.1,
+                failures: failures
+              ) else { return }
+        // Opening a window or changing the interval must not reset the countdown.
+        let elapsed = max(0, -(lastAttempt ?? updated ?? .distantPast).timeIntervalSinceNow)
+        let delay = max(0, interval - elapsed)
         refreshTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: .seconds(900))
-                guard let self, self.phase == .dashboard else { return }
+                try await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.phase == .dashboard else { return }
                 self.submit()
             } catch { return }
         }
@@ -305,11 +341,14 @@ final class Account {
         updated = saved.updated
         cached = balance != nil
         phase = .dashboard
-        submit()
+        if refreshMode != .manual || balance == nil { submit() }
     }
 
     private func reset() {
         refreshTask?.cancel()
+        lastAttempt = nil
+        dataChanged = false
+        failures = 0
         historyTask?.cancel()
         loadingHistory = false
         report = nil
@@ -369,13 +408,17 @@ final class Account {
 
     func submit(resend: Bool = false) {
         guard !busy else { return }
+        refreshTask?.cancel()
         busy = true
         message = nil
         let submittingProfile = profileID
         Task {
             defer {
                 if profileID == submittingProfile { busy = false }
-                if phase == .dashboard && !busy { scheduleRefresh() }
+                if profileID == submittingProfile && phase == .dashboard {
+                    lastAttempt = .now
+                    scheduleRefresh()
+                }
             }
             do {
                 switch phase {
@@ -418,10 +461,14 @@ final class Account {
                     break
                 }
                 phase = .dashboard
+                failures += 1
                 let data = try await api.post("v1/http/GetCurrentBalance", ["SessionToken": token])
                 let result = try api.decode(Balance.self, from: data)
                 guard result.main != nil || result.leftData != nil || result.leftMinutes != nil ||
                         result.leftText != nil || result.isUnlimited == true else { throw APIError.invalid }
+                failures = 0
+                dataChanged = balance != nil && (balance?.leftData != result.leftData ||
+                    balance?.leftFupData != result.leftFupData)
                 cached = false
                 balance = result
                 updated = .now
@@ -462,7 +509,7 @@ final class Account {
             } catch let error as URLError {
                 if phase == .dashboard, balance != nil {
                     cached = true
-                    message = "Showing the last saved balance. My48 will retry automatically."
+                    message = "Showing the last saved balance. Refresh when you’re back online."
                 } else {
                     message = "\(error.localizedDescription)"
                 }
