@@ -6,7 +6,8 @@ import UserNotifications
 struct ContentView: View {
     let account: Account
     @State private var preferences = false
-    @State private var showUsage = false
+    private enum Section { case overview, usage, payments }
+    @State private var section = Section.overview
     var inSignInWindow = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -43,17 +44,20 @@ struct ContentView: View {
                     .disabled(account.busy)
                 }
             } else if let balance = account.balance {
-                Picker("View", selection: $showUsage) {
-                    Text("Overview").tag(false)
-                    Text("Usage history").tag(true)
+                Picker("View", selection: $section) {
+                    Text("Overview").tag(Section.overview)
+                    Text("Usage").tag(Section.usage)
+                    Text("Payments").tag(Section.payments)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                if showUsage {
+                if section == .payments {
+                    PaymentsView(account: account).frame(height: 324)
+                } else if section == .usage {
                     UsageView(account: account)
                         .frame(height: 324)
                 } else {
-                    Dashboard(balance: balance, history: account.history)
+                    Dashboard(balance: balance, history: account.history, report: account.report)
                 }
             }
             if let message = account.message {
@@ -71,7 +75,13 @@ struct ContentView: View {
                 }
                 Spacer()
                 if let updated = account.updated {
-                    Text("Updated \(updated, style: .time)")
+                    Group {
+                        if account.cached {
+                            Text(updated.formatted(date: .abbreviated, time: .shortened))
+                        } else {
+                            Text("Updated \(updated, style: .time)")
+                        }
+                    }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -82,7 +92,7 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(width: 344)
-        .onChange(of: account.phase) { showUsage = false }
+        .onChange(of: account.phase) { section = .overview }
         .onChange(of: account.updated) { _, updated in
             if inSignInWindow && updated != nil {
                 dismissWindow(id: "sign-in")
@@ -135,6 +145,7 @@ private struct SignIn: View {
 private struct Dashboard: View {
     let balance: Balance
     let history: UsageHistory
+    let report: UsageReport.Summary?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -195,7 +206,8 @@ private struct Dashboard: View {
 
 
             if balance.isUnlimited != true, let left = balance.leftData, let days = balance.daysLeft,
-               let estimate = history.projectedRemaining(left: left, daysLeft: days) {
+               let estimate = report?.projectedRemaining(left: left, daysLeft: days)
+                    ?? history.projectedRemaining(left: left, daysLeft: days) {
                 Group {
                     if estimate < 0 {
                         Text("At this pace, you’ll run out before the plan ends.")
@@ -217,15 +229,13 @@ private struct UsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if account.historyFailed {
-                Text("Couldn’t refresh 48.ie history. Refresh to retry.")
+                Text("Couldn’t refresh 48.ie history. My48 will retry automatically.")
                     .foregroundStyle(.secondary)
             }
             if let report = account.report, !report.entries.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 9) {
-                        if !report.days.isEmpty {
-                            usageChart(report.days)
-                        }
+                        MonthlyGraph(days: report.days, entries: report.entries)
                         if report.incomplete {
                             Text("Only returned records with a known date and data unit count toward daily totals.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -259,11 +269,11 @@ private struct UsageView: View {
                         }
                     }
                 }
-            } else if account.report == nil && !account.historyFailed {
+            } else if account.loadingHistory {
                 ProgressView("Loading usage…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if account.history.days.count > 1 {
+            } else if account.report == nil && !account.history.days.isEmpty {
                 Text("Recorded on this Mac").foregroundStyle(.secondary)
-                usageChart(account.history.days)
+                MonthlyGraph(days: account.history.days, entries: [])
                 Spacer()
             } else if !account.historyFailed {
                 ContentUnavailableView("No usage records", systemImage: "chart.bar")
@@ -273,21 +283,86 @@ private struct UsageView: View {
         }
     }
 
-    private func usageChart(_ days: [UsageHistory.Day]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Daily data (GB)").font(.headline)
-            Chart(days) { day in
-                BarMark(x: .value("Day", day.id.formatted(.dateTime.day().month(.abbreviated))),
-                        y: .value("GB", day.amount / 1_048_576))
-                    .cornerRadius(3)
+}
+
+private struct MonthlyGraph: View {
+    let days: [UsageHistory.Day]
+    let entries: [UsageReport.Entry]
+    @State private var selection: Date?
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let end = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let start = calendar.date(byAdding: .month, value: -1, to: end) ?? today
+        let counts = days.isEmpty
+        let points = counts ? eventCounts : days
+        let visible = points.filter { $0.id >= start && $0.id < end }
+        let selected = selection.map { calendar.startOfDay(for: $0) }
+        let total = visible.filter { selected == nil || $0.id == selected }.map(\.amount).reduce(0, +)
+        let divisor = (visible.map(\.amount).max() ?? 0) >= 1_048_576 ? 1_048_576.0 : 1024.0
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if let selected {
+                    Text(selected, format: .dateTime.day().month(.wide))
+                } else {
+                    Text("Past month")
+                }
+                Spacer()
+                if counts {
+                    Text("Events: \(Int(total))")
+                } else {
+                    Text(dataSize(total))
+                }
             }
-            .frame(height: 105)
+            .font(.headline)
+            .monospacedDigit()
+            Chart(visible) { day in
+                BarMark(
+                    x: .value("Day", day.id, unit: .day),
+                    y: .value("Usage", counts ? day.amount : day.amount / divisor)
+                )
+                .foregroundStyle(Color.accentColor)
+                .opacity(selected == nil || selected == day.id ? 1 : 0.35)
+                .cornerRadius(2)
+                .accessibilityValue(counts ? Int(day.amount).formatted() : dataSize(day.amount))
+            }
+            .chartXScale(domain: start...end)
+            .chartXSelection(value: $selection)
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .day, count: 7)) {
+                    AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                }
+            }
+            .frame(height: 126)
+            HStack {
+                if counts {
+                    Text("Usage events per day")
+                } else {
+                    Text(divisor == 1024 ? "Daily data (MB)" : "Daily data (GB)")
+                }
+                Spacer()
+                if selected != nil {
+                    Button("Show month") { selection = nil }.buttonStyle(.link)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Divider()
         }
+    }
+
+    private var eventCounts: [UsageHistory.Day] {
+        let dates = entries.compactMap(\.date)
+        return Dictionary(grouping: dates, by: { Calendar.current.startOfDay(for: $0) })
+            .map { UsageHistory.Day(id: $0.key, amount: Double($0.value.count)) }
+            .sorted { $0.id < $1.id }
     }
 }
 
 private struct Preferences: View {
     let account: Account
+    @AppStorage("menuDisplay") private var display = MenuDisplay.remaining
     @AppStorage("balanceAlerts") private var alerts = false
     @State private var launch = SMAppService.mainApp.status == .enabled
     @State private var notice: LocalizedStringResource?
@@ -296,6 +371,12 @@ private struct Preferences: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Preferences").font(.headline)
+            Picker("Menu bar", selection: $display) {
+                Text("Data remaining").tag(MenuDisplay.remaining)
+                Text("Percentage").tag(MenuDisplay.percentage)
+                Text("Days left").tag(MenuDisplay.days)
+                Text("Icon only").tag(MenuDisplay.icon)
+            }
             Toggle("Launch at login", isOn: Binding(get: { launch }, set: { enabled in
                 notice = nil
                 do {

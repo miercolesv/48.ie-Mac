@@ -2,6 +2,12 @@ import Foundation
 import Observation
 import Security
 
+private struct SavedSession: Codable {
+    let token: String
+    let balance: Balance?
+    let updated: Date?
+}
+
 private enum SessionStore {
     private static var query: [String: Any] {
         [
@@ -11,7 +17,7 @@ private enum SessionStore {
         ]
     }
 
-    static func load() throws -> String? {
+    static func load() throws -> SavedSession? {
         var request = query
         request[kSecReturnData as String] = true
         var item: CFTypeRef?
@@ -21,13 +27,18 @@ private enum SessionStore {
               let token = String(data: data, encoding: .utf8), !token.isEmpty else {
             throw StoreError.unavailable
         }
-        return token
+        if token.hasPrefix("{") {
+            return try JSONDecoder().decode(SavedSession.self, from: data)
+        }
+        // Older installations stored the session token alone.
+        return SavedSession(token: token, balance: nil, updated: nil)
     }
 
-    static func save(_ token: String) throws {
-        let value = [kSecValueData as String: Data(token.utf8)]
+    static func save(_ session: SavedSession) throws {
+        let data = try JSONEncoder().encode(session)
+        let value = [kSecValueData as String: data]
         var item = query
-        item[kSecValueData as String] = Data(token.utf8)
+        item[kSecValueData as String] = data
         var status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem {
             status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
@@ -45,7 +56,7 @@ private enum SessionStore {
     private enum StoreError: Error { case unavailable }
 }
 
-struct Balance: Decodable {
+struct Balance: Codable {
     let main, leftData, maxData, usedData, leftFupData, carryoverData: Double?
     let leftMinutes, leftMobileMinutes, daysLeft: Int?
     let leftText, currentMembership, expiryDate: String?
@@ -169,7 +180,11 @@ final class Account {
     private(set) var historyFailed = false
     @ObservationIgnored private var historyTask: Task<Void, Never>?
 
+    private(set) var loadingHistory = false
+
     private func refreshHistory() {
+        guard phase == .dashboard, !token.isEmpty, !loadingHistory else { return }
+        loadingHistory = true
         historyTask?.cancel()
         historyFailed = false
         historyTask = Task { [weak self, api, token] in
@@ -177,8 +192,12 @@ final class Account {
                 let result = try await api.usageHistory(token: token)
                 guard !Task.isCancelled else { return }
                 self?.report = result
+                self?.loadingHistory = false
             } catch {
-                if !Task.isCancelled { self?.historyFailed = true }
+                if !Task.isCancelled {
+                    self?.historyFailed = true
+                    self?.loadingHistory = false
+                }
             }
         }
     }
@@ -221,13 +240,15 @@ final class Account {
         }
     }
 
-    private var sessionSaved = false
+    private(set) var cached = false
 
     init() {
         do {
             if let saved = try SessionStore.load() {
-                token = saved
-                sessionSaved = true
+                token = saved.token
+                balance = saved.balance
+                updated = saved.updated
+                cached = balance != nil
                 phase = .dashboard
                 Task { [weak self] in
                     if self?.phase == .dashboard { self?.submit() }
@@ -242,12 +263,14 @@ final class Account {
         guard !busy else { return }
         refreshTask?.cancel()
         historyTask?.cancel()
+        loadingHistory = false
         report = nil
         historyFailed = false
         history = UsageHistory()
         history.save()
         let clearSession = phase == .dashboard
-        sessionSaved = false
+        cached = false
+        invoice = nil
         api = My48()
         token = ""
         email = ""
@@ -311,20 +334,17 @@ final class Account {
                 let result = try api.decode(Balance.self, from: data)
                 guard result.main != nil || result.leftData != nil || result.leftMinutes != nil ||
                         result.leftText != nil || result.isUnlimited == true else { throw APIError.invalid }
+                cached = false
                 balance = result
                 updated = .now
                 refreshHistory()
                 history.record(used: result.usedData, expiry: result.expiryDate, at: .now)
                 history.save()
                 await checkAlerts()
-                // Persist only after verification and a successful authenticated request.
-                if !sessionSaved {
-                    do {
-                        try SessionStore.save(token)
-                        sessionSaved = true
-                    } catch {
-                        message = "Couldn’t save your session in Keychain. Refresh to try again."
-                    }
+                do {
+                    try SessionStore.save(SavedSession(token: token, balance: result, updated: updated))
+                } catch {
+                    message = "Couldn’t save your session and balance in Keychain."
                 }
             } catch APIError.unauthorized where phase == .dashboard {
                 busy = false
@@ -348,7 +368,12 @@ final class Account {
             } catch APIError.missingSession {
                 message = "48.ie didn’t return a session token. Please sign in again."
             } catch let error as URLError {
-                message = "\(error.localizedDescription)"
+                if phase == .dashboard, balance != nil {
+                    cached = true
+                    message = "Showing the last saved balance. My48 will retry automatically."
+                } else {
+                    message = "\(error.localizedDescription)"
+                }
             } catch {
                 switch phase {
                 case .login: message = "Couldn’t read the sign-in response from 48.ie."
@@ -357,6 +382,24 @@ final class Account {
                 }
             }
         }
+    }
+
+    private(set) var invoice: Data?
+
+    func payments() async throws -> [Payment] {
+        let session = token
+        let data = try await api.post("v1/http/GetTransactionHistory", ["SessionToken": session])
+        guard token == session, !Task.isCancelled else { throw CancellationError() }
+        return try api.decode(PaymentHistory.self, from: data).transactions
+    }
+
+    func loadInvoice(id: String) async throws {
+        let session = token
+        let data = try await api.post("v1/http/DownloadInvoiceForSingleTransaction",
+                                      ["SessionToken": session, "id": id])
+        guard token == session, !Task.isCancelled else { throw CancellationError() }
+        guard let pdf = PaymentHistory.invoiceData(data) else { throw APIError.invalid }
+        invoice = pdf
     }
 
     private func sendCode() async throws {
