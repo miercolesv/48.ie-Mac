@@ -1,6 +1,5 @@
 import SwiftUI
 import Charts
-import Sparkle
 import ServiceManagement
 import UserNotifications
 
@@ -58,13 +57,6 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.borderless)
-            if let version = My48Shortcuts.reminder.version {
-                HStack {
-                    Label("My48 \(version) available", systemImage: "arrow.down.circle")
-                    Spacer()
-                    Button("View update") { My48Shortcuts.updates.checkForUpdates(nil) }
-                }
-            }
             if account.phase != .dashboard {
                 SignIn(account: account)
                     .disabled(account.busy)
@@ -665,17 +657,6 @@ struct Preferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Automatic updates", isOn: Binding(
-                get: { My48Shortcuts.updates.updater.automaticallyChecksForUpdates },
-                set: { enabled in
-                    My48Shortcuts.updates.updater.automaticallyChecksForUpdates = enabled
-                    My48Shortcuts.updates.updater.automaticallyDownloadsUpdates = enabled
-                }
-            ))
-            Button("Check for Updates…") {
-                My48Shortcuts.updates.checkForUpdates(nil)
-            }
-            Divider()
             LabeledContent("Open My48", value: My48Shortcuts.events.registered.contains(1) ? "⌥⌘4" : String(localized: "Unavailable"))
             LabeledContent("Refresh balance", value: My48Shortcuts.events.registered.contains(2) ? "⌃⌥⌘4" : String(localized: "Unavailable"))
             Divider()
