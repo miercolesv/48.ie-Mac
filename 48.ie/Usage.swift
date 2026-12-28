@@ -15,6 +15,16 @@ struct UsageHistory: Codable {
     private var total = 0.0
     var lowSent = false
     var expirySent = false
+    // Percentage of the last low-data alert. Older saves only have `lowSent`, which meant 10%.
+    var lowSentThreshold: Int?
+    // Start of the day the last daily-budget alert was sent, so it fires at most once a day.
+    var budgetSentDay: Date?
+
+    /// Data used on the given day, as observed between balance refreshes.
+    func usage(on date: Date) -> Double {
+        let day = Calendar.current.startOfDay(for: date)
+        return days.last { $0.id == day }?.amount ?? 0
+    }
 
     private static func key(_ profile: String) -> String {
         profile == "legacy" ? "usageHistory" : "usageHistory." + profile
@@ -93,6 +103,21 @@ func dataSize(_ kilobytes: Double?) -> String {
 }
 
 enum BalanceAlerts {
+    static let thresholdKey = "lowDataThreshold"
+    static let budgetKey = "budgetAlerts"
+    static let thresholds = [25, 20, 10, 5]
+
+    /// Low-data alert level in percent. Defaults to 10%, the original fixed level.
+    static var threshold: Int {
+        let saved = UserDefaults.standard.integer(forKey: thresholdKey)
+        return thresholds.contains(saved) ? saved : 10
+    }
+
+    /// Daily-budget alerts are on by default while balance alerts are enabled.
+    static var budgetEnabled: Bool {
+        UserDefaults.standard.object(forKey: budgetKey) as? Bool ?? true
+    }
+
     static func send(_ body: String, id: String) async throws {
         let content = UNMutableNotificationContent()
         content.title = "My48"

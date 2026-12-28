@@ -13,10 +13,32 @@
   "files": [
     { "kind": "folder", "path": "48.ie", "target-membership": [ "48.ie" ] },
     {
+      "kind": "folder",
+      "path": "My48Widget",
+      "target-membership": [
+        "My48WidgetExtension",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "My48WidgetExtension",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Frameworks",
+      "children": [
+        { "path": "/System/Library/Frameworks/WidgetKit.framework", "target-membership": [ "My48WidgetExtension/frameworks" ] },
+        { "path": "/System/Library/Frameworks/SwiftUI.framework", "target-membership": [ "My48WidgetExtension/frameworks" ] },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/48.ie.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/My48WidgetExtension.appex", "id": "07A12DB130E206D500C6286E", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "48.ie/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -26,6 +48,9 @@
       "id": "000000000000000100000000",
       "product": "Products/48.ie.app",
       "product-type": "application",
+      "dependencies": [
+        "My48WidgetExtension",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
@@ -54,11 +79,17 @@
             "mv \"$framework\" \"$dest\"",
             "",
           ],
+        }, {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
         },
       ],
       "build-settings": {
-        "ARCHS": "arm64 x86_64",
-        "ONLY_ACTIVE_ARCH": "NO",
+        "ARCHS": [
+          "arm64",
+          "x86_64",
+        ],
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
         "CODE_SIGN_ENTITLEMENTS": "Config/My48.entitlements",
@@ -101,6 +132,7 @@
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/Frameworks",
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "@executable_path/../Frameworks",
         "MARKETING_VERSION": "1.0.2",
+        "ONLY_ACTIVE_ARCH": "NO",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.miercolesvpersonalteam.48ie",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "REGISTER_APP_GROUPS": "YES",
@@ -113,6 +145,60 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2,7",
+      },
+    }, {
+      "name": "My48WidgetExtension",
+      "id": "07A12DB030E206D500C6286E",
+      "product": "Products/My48WidgetExtension.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "ARCHS": [
+          "arm64",
+          "x86_64",
+        ],
+        "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        "ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME": "WidgetBackground",
+        "CODE_SIGN_ENTITLEMENTS": "Config/My48Widget.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "3",
+        "DEVELOPMENT_TEAM": "X7U7K5NNN3",
+        "ENABLE_APP_SANDBOX": "YES",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "My48Widget/Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "My48",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "",
+        "IPHONEOS_DEPLOYMENT_TARGET": "27.3",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@executable_path/../../Frameworks",
+        ],
+        "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": [
+          "$(inherited)",
+          "@executable_path/../Frameworks",
+          "@executable_path/../../../../Frameworks",
+        ],
+        "MACOSX_DEPLOYMENT_TARGET": "14.0",
+        "MARKETING_VERSION": "1.0.2",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.miercolesvpersonalteam.48ie.My48Widget",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "REGISTER_APP_GROUPS": "YES",
+        "SDKROOT": "macosx",
+        "SKIP_INSTALL": "YES",
+        "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1,2,7",
+        "XROS_DEPLOYMENT_TARGET": "27.3",
       },
     },
   ],
@@ -187,5 +273,5 @@
     "XROS_DEPLOYMENT_TARGET": "27.3",
   },
   "last-upgrade": "27.0",
-  "last-swift-update": "27.0",
+  "last-swift-update": "27.3",
 }

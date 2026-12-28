@@ -472,6 +472,8 @@ struct Preferences: View {
     @Bindable var account: Account
     @AppStorage("menuDisplay") private var display = MenuDisplay.smart
     @AppStorage("balanceAlerts") private var alerts = false
+    @AppStorage(BalanceAlerts.thresholdKey) private var threshold = 10
+    @AppStorage(BalanceAlerts.budgetKey) private var budgetAlerts = true
     @State private var launch = SMAppService.mainApp.status == .enabled
     @State private var notice: LocalizedStringResource?
     @State private var pending = false
@@ -551,13 +553,28 @@ struct Preferences: View {
                 }
             }))
             .disabled(pending)
-            Text("Get alerts at 10% data remaining and within two days of renewal or expiry.")
+            Picker("Low data alert", selection: $threshold) {
+                ForEach(BalanceAlerts.thresholds, id: \.self) { level in
+                    Text("\(level)% remaining").tag(level)
+                }
+            }
+            .disabled(!alerts)
+            Toggle("Daily budget alert", isOn: $budgetAlerts)
+                .disabled(!alerts)
+            Text("Get alerts when data drops to \(threshold)%, when today’s usage passes your daily budget, and within two days of renewal or expiry.")
                 .font(.caption).foregroundStyle(.secondary)
             if let notice { Text(notice).font(.caption) }
         }
         .toggleStyle(.switch)
         .padding()
         .frame(width: 380)
+        .onChange(of: threshold) {
+            // A new level may already be crossed; check now instead of waiting for a refresh.
+            if alerts { Task { await account.checkAlerts() } }
+        }
+        .onChange(of: budgetAlerts) {
+            if alerts && budgetAlerts { Task { await account.checkAlerts() } }
+        }
     }
 }
 

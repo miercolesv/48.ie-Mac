@@ -211,7 +211,11 @@ final class Account {
     private(set) var busy = false
     private(set) var message: LocalizedStringResource?
     private(set) var balance: Balance?
-    private(set) var updated: Date?
+    // Every path assigns `balance` before `updated`, so this keeps the widget current
+    // after sign-in, refresh, restore, account switches and sign-out.
+    private(set) var updated: Date? {
+        didSet { WidgetSync.publish(balance, updated: updated) }
+    }
 
     private(set) var report: UsageReport.Summary?
     private(set) var historyFailed = false
@@ -282,11 +286,38 @@ final class Account {
         guard UserDefaults.standard.bool(forKey: "balanceAlerts"), let balance else { return }
         let session = token
         do {
-            if let fraction = balance.fraction, fraction <= 0.1, !history.lowSent {
-                try await BalanceAlerts.send(String(localized: "You have 10% or less of your data left."), id: "low-\(profileID)")
-                guard session == token else { return }
-                history.lowSent = true
-                history.save(for: profileID)
+            let threshold = BalanceAlerts.threshold
+            if let fraction = balance.fraction {
+                let sentAt = history.lowSentThreshold ?? (history.lowSent ? 10 : nil)
+                if fraction > Double(threshold) / 100, sentAt != nil {
+                    // A top-up lifted the balance back above the level, so the alert can fire again.
+                    history.lowSentThreshold = nil
+                    history.lowSent = false
+                    history.save(for: profileID)
+                } else if fraction <= Double(threshold) / 100, sentAt.map({ threshold < $0 }) ?? true {
+                    // Fires once per level; choosing a lower level later allows one more alert.
+                    try await BalanceAlerts.send(
+                        String(localized: "You have \(threshold)% or less of your data left."),
+                        id: "low-\(profileID)")
+                    guard session == token else { return }
+                    history.lowSentThreshold = threshold
+                    history.lowSent = true
+                    history.save(for: profileID)
+                }
+            }
+            if BalanceAlerts.budgetEnabled, balance.isUnlimited != true, let left = balance.leftData {
+                let today = Calendar.current.startOfDay(for: .now)
+                let used = history.usage(on: today)
+                // Today's budget is what remained at the start of the day spread over the days left.
+                if used > 0, history.budgetSentDay != today,
+                   let budget = balance.dailyBudget(left + used), used > budget {
+                    try await BalanceAlerts.send(
+                        String(localized: "You’ve used \(dataSize(used)) today, over your daily budget of \(dataSize(budget))."),
+                        id: "budget-\(profileID)")
+                    guard session == token else { return }
+                    history.budgetSentDay = today
+                    history.save(for: profileID)
+                }
             }
             if let days = balance.daysLeft, (0...2).contains(days), !history.expirySent {
                 let body = balance.recurrenceEnabled == true
