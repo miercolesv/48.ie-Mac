@@ -10,6 +10,7 @@ struct BalanceSnapshot: Codable {
     var roaming: String?
     var credit: String?
     var plan: String?
+    var vault: String?
     var updated: Date
 
     static let group = "X7U7K5NNN3.com.miercolesvpersonalteam.48ie"
@@ -21,7 +22,7 @@ struct BalanceSnapshot: Codable {
 
     static let sample = BalanceSnapshot(
         remaining: "18.4 GB", fraction: 0.62, daysLeft: 12, roaming: "9.2 GB",
-        credit: "€4.50", plan: "48 Unlimited Calls", updated: .now.addingTimeInterval(-600))
+        credit: "€4.50", plan: "48 Unlimited Calls", vault: nil, updated: .now.addingTimeInterval(-600))
 }
 
 struct BalanceEntry: TimelineEntry {
@@ -115,6 +116,9 @@ private struct MediumView: View {
                 }
                 if let credit = snapshot.credit {
                     row("Credit", credit)
+                }
+                if let vault = snapshot.vault {
+                    row("Vault", vault)
                 }
                 Spacer(minLength: 0)
                 Text("Updated \(snapshot.updated, style: .relative) ago")

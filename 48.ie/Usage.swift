@@ -147,12 +147,24 @@ struct UsageReport: Decodable {
                 return date
             }
             if let date = try? Date(eventTime, strategy: .iso8601) { return date }
-            for format in ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "yyyy-MM-dd"] {
+            // Payment history sends "17.12.26" (day.month.two-digit year), optionally with a time.
+            // Match that shape explicitly: the formats below would otherwise read it as the year 17.
+            var formats = ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "yyyy-MM-dd"]
+            if eventTime.wholeMatch(of: #/\d{2}\.\d{2}\.\d{2}( \d{2}:\d{2}(:\d{2})?)?/#) != nil {
+                formats = ["dd.MM.yy HH:mm:ss", "dd.MM.yy HH:mm", "dd.MM.yy"]
+            }
+            for format in formats {
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_IE")
                 formatter.timeZone = TimeZone(identifier: "Europe/Dublin")
                 formatter.dateFormat = format
-                if let date = formatter.date(from: eventTime) { return date }
+                // Two-digit years resolve to 2000–2099.
+                formatter.twoDigitStartDate = Date(timeIntervalSince1970: 946_684_800)
+                // Reject implausible results instead of showing dates from antiquity.
+                if let date = formatter.date(from: eventTime),
+                   Calendar(identifier: .gregorian).component(.year, from: date) >= 2000 {
+                    return date
+                }
             }
             return nil
         }

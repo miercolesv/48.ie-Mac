@@ -126,7 +126,7 @@ private struct My48 {
         return try UsageReport.Summary(JSONDecoder().decode(UsageReport.self, from: data))
     }
 
-    func post(_ path: String, _ fields: [String: String]) async throws -> Data {
+    func post(_ path: String, _ fields: [String: Any]) async throws -> Data {
         guard let url = URL(string: "https://m.48.ie/ws/" + path) else { throw APIError.invalid }
         var body: [String: Any] = fields
         if path.hasPrefix("v1/") {
@@ -214,7 +214,56 @@ final class Account {
     // Every path assigns `balance` before `updated`, so this keeps the widget current
     // after sign-in, refresh, restore, account switches and sign-out.
     private(set) var updated: Date? {
-        didSet { WidgetSync.publish(balance, updated: updated) }
+        didSet { WidgetSync.publish(balance, vault: extras?.vaultData, updated: updated) }
+    }
+
+    // Vault, add-ons, queued plan and allowances. These load after the balance, so update the widget again.
+    private(set) var extras: PlanExtras? {
+        didSet { WidgetSync.publish(balance, vault: extras?.vaultData, updated: updated) }
+    }
+    @ObservationIgnored private var extrasTask: Task<Void, Never>?
+    private var extrasLoaded: Date?
+    private(set) var changingRenewal = false
+
+    /// Loads `GetFlexiData` at most every five minutes unless forced. Failures are silent:
+    /// the dashboard simply leaves out the extra rows.
+    private func refreshExtras(force: Bool = false) {
+        guard phase == .dashboard, !token.isEmpty else { return }
+        if !force, let extrasLoaded, extrasLoaded.timeIntervalSinceNow > -300 { return }
+        extrasTask?.cancel()
+        extrasTask = Task { [weak self, api, token] in
+            guard let data = try? await api.post("v1/http/GetFlexiData", ["SessionToken": token]),
+                  let result = try? api.decode(PlanExtras.self, from: data),
+                  !Task.isCancelled, let self, self.token == token else { return }
+            self.extras = result
+            self.extrasLoaded = .now
+        }
+    }
+
+    /// Turns plan auto-renewal on or off, then refreshes so the dashboard shows the server's state.
+    func setAutoRenew(_ enabled: Bool) {
+        guard phase == .dashboard, !busy, !changingRenewal else { return }
+        changingRenewal = true
+        message = nil
+        let session = token
+        Task {
+            do {
+                _ = try await api.post("v1/http/SetRecurrence",
+                                       ["SessionToken": session, "RecurrenceEnabled": enabled])
+                guard token == session else { return }
+                changingRenewal = false
+                extrasLoaded = nil
+                submit()
+            } catch {
+                guard token == session else { return }
+                changingRenewal = false
+                if case APIError.response(_, let detail?) = error, !detail.isEmpty {
+                    message = "\(detail)"
+                } else {
+                    message = "Couldn’t change auto-renew. Try again later."
+                }
+            }
+        }
     }
 
     private(set) var report: UsageReport.Summary?
@@ -384,6 +433,10 @@ final class Account {
         loadingHistory = false
         report = nil
         historyFailed = false
+        extrasTask?.cancel()
+        extras = nil
+        extrasLoaded = nil
+        changingRenewal = false
         history = UsageHistory()
         profileID = UUID().uuidString
         cached = false
@@ -504,6 +557,7 @@ final class Account {
                 balance = result
                 updated = .now
                 refreshHistory()
+                refreshExtras()
                 history.record(used: result.usedData, expiry: result.expiryDate, at: .now)
                 history.save(for: profileID)
                 await checkAlerts()

@@ -93,7 +93,7 @@ struct ContentView: View {
                     UsageView(account: account)
                         .frame(height: 324)
                 } else {
-                    Dashboard(balance: balance, history: account.history, report: account.report)
+                    Dashboard(balance: balance, history: account.history, report: account.report, account: account)
                 }
             }
             if let message = account.message {
@@ -185,9 +185,14 @@ private struct Dashboard: View {
     let balance: Balance
     let history: UsageHistory
     let report: UsageReport.Summary?
+    let account: Account
+    // The auto-renew value awaiting confirmation.
+    @State private var pendingRenewal: Bool?
+
+    private var extras: PlanExtras? { account.extras }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
                 if let fraction = balance.fraction {
                     Gauge(value: fraction) {
@@ -200,7 +205,7 @@ private struct Dashboard: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     if let plan = balance.currentMembership {
-                        Text(plan).foregroundStyle(.secondary)
+                        Text(plan).font(.callout).foregroundStyle(.secondary)
                     }
                     Text("\(balance.remainingLabel) left")
                         .font(.title2.weight(.semibold))
@@ -209,43 +214,84 @@ private struct Dashboard: View {
                     }
                 }
             }
-            Divider()
-            VStack(spacing: 8) {
+            .padding(.bottom, 2)
+
+            Card {
                 if balance.isUnlimited != true, let budget = balance.dailyBudget(balance.leftData) {
                     LabeledContent("Daily budget", value: dataSize(budget))
                 }
                 if let roaming = balance.leftFupData {
-                    LabeledContent("EU roaming left", value: dataSize(roaming))
+                    LabeledContent("EU roaming", value: dataSize(roaming))
                 }
                 if let carry = balance.carryoverData, carry > 0 {
                     LabeledContent("Carryover", value: dataSize(carry))
                 }
-                LabeledContent("Minutes left", value: balance.leftMinutes?.formatted() ?? "—")
-                if let mobile = balance.leftMobileMinutes {
-                    LabeledContent("Mobile minutes left", value: mobile.formatted())
+                if let vault = extras?.vaultData {
+                    LabeledContent("Data Vault", value: dataSize(vault))
                 }
-                LabeledContent("Texts left", value: balance.leftText ?? "—")
+            }
+
+            Card {
+                LabeledContent("Minutes", value: allowance(balance.leftMinutes.map(Double.init), max: extras?.maxMinutes))
+                if let mobile = balance.leftMobileMinutes {
+                    LabeledContent("Mobile minutes", value: mobile.formatted())
+                }
+                LabeledContent("Texts", value: balance.leftText.flatMap(Double.init).map {
+                    allowance($0, max: extras?.maxTexts)
+                } ?? balance.leftText ?? "—")
+            }
+
+            Card {
                 LabeledContent("Credit", value: balance.main.map {
                     ($0 / 100).formatted(.currency(code: "EUR"))
-                } ?? "—").bold()
-            }
-
-
-            Divider()
-            VStack(spacing: 8) {
-                if let days = balance.daysLeft {
-                    LabeledContent("Days left", value: days.formatted())
+                } ?? "—")
+                if let date = balance.expiry?.formatted(date: .abbreviated, time: .omitted) ?? balance.expiryDate {
+                    // With auto-renew on, the end date is when the plan renews.
+                    LabeledContent(balance.recurrenceEnabled == true ? "Renews" : "Expires") {
+                        if let days = balance.daysLeft {
+                            Text("\(date) · \(days) days")
+                        } else {
+                            Text(date)
+                        }
+                    }
                 }
-                if let expiry = balance.expiry {
-                    LabeledContent("Expires", value: expiry.formatted(date: .abbreviated, time: .omitted))
-                } else if let raw = balance.expiryDate {
-                    LabeledContent("Expires", value: raw)
+                // A queued plan is just the renewal when auto-renew is on, so only show it otherwise.
+                if balance.recurrenceEnabled != true, let start = extras?.nextPlanStart {
+                    LabeledContent("Next plan starts", value: start)
                 }
                 if let renew = balance.recurrenceEnabled {
-                    LabeledContent("Auto-renew") { Text(renew ? "On" : "Off") }
+                    LabeledContent("Auto-renew") {
+                        if account.changingRenewal {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            // Ask before changing: it decides whether the plan is charged again.
+                            Toggle("Auto-renew", isOn: Binding(get: { renew }, set: { pendingRenewal = $0 }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                                .disabled(account.busy)
+                        }
+                    }
                 }
             }
 
+            let addOns = extras?.addOns(excluding: balance.currentMembership) ?? []
+            if !addOns.isEmpty {
+                Card {
+                    ForEach(Array(addOns.enumerated()), id: \.offset) { _, addOn in
+                        LabeledContent {
+                            Text(addOn.dataSummary ?? "")
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(addOn.productName ?? "").foregroundStyle(.primary)
+                                if let expiry = addOn.expirySummary {
+                                    Text(expiry).font(.caption)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if balance.isUnlimited != true, let left = balance.leftData, let days = balance.daysLeft,
                let estimate = report?.projectedRemaining(left: left, daysLeft: days)
@@ -257,11 +303,93 @@ private struct Dashboard: View {
                         Text("Estimated at plan end: \(dataSize(estimate)) left.")
                     }
                 }
-                .font(.callout)
+                .font(.caption)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
             }
         }
+        .labeledContentStyle(PanelRow())
         .monospacedDigit()
+        .confirmationDialog(
+            pendingRenewal == true ? "Turn on auto-renew?" : "Turn off auto-renew?",
+            isPresented: Binding(get: { pendingRenewal != nil }, set: { if !$0 { pendingRenewal = nil } })
+        ) {
+            Button(pendingRenewal == true ? "Turn On" : "Turn Off") {
+                if let enabled = pendingRenewal { account.setAutoRenew(enabled) }
+                pendingRenewal = nil
+            }
+            Button("Cancel", role: .cancel) { pendingRenewal = nil }
+        } message: {
+            if pendingRenewal == true {
+                Text("Your plan will renew automatically when it ends, using your saved payment method.")
+            } else {
+                Text("Your plan will end on its expiry date and won’t renew automatically.")
+            }
+        }
+    }
+
+    /// "4,998 of 5,000" when the plan's maximum is known, otherwise just the amount left.
+    private func allowance(_ left: Double?, max: Double?) -> String {
+        guard let left else { return "—" }
+        if let max, max > 0, max >= left {
+            return String(localized: "\(left.formatted()) of \(max.formatted())")
+        }
+        return left.formatted()
+    }
+}
+
+/// A group of rows on a soft rounded background, like the panels in Control Center.
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 7) {
+            content
+        }
+        .cardStyle()
+    }
+}
+
+extension View {
+    /// The rounded panel background used by `Card`, for containers such as lazy lists.
+    func cardStyle() -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .background(.fill.quaternary, in: .rect(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Label on the leading edge in secondary text, value on the trailing edge.
+struct PanelRow: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            configuration.label
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            configuration.content
+        }
+    }
+}
+
+/// A small grey heading above a card.
+struct SectionHeader<Accessory: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer()
+            accessory
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+extension SectionHeader where Accessory == EmptyView {
+    init(_ title: LocalizedStringKey) {
+        self.init(title: title) { EmptyView() }
     }
 }
 
@@ -276,46 +404,33 @@ private struct UsageView: View {
             }
             if let report = account.report, !report.entries.isEmpty {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        MonthlyGraph(days: report.days, entries: report.entries)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Card {
+                            MonthlyGraph(days: report.days, entries: report.entries)
+                        }
                         if report.incomplete {
-                            Text("Only returned records with a known date and data unit count toward daily totals.")
+                            Text("Only records with a known date and data amount count toward daily totals.")
                                 .font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
                         }
-                        ForEach(report.entries) { entry in
-                            HStack {
-                                let type = entry.event.callTypeDescription?.uppercased()
-                                Image(systemName: type == "CALL" ? "phone" : type == "TEXT" ? "message" : "arrow.up.arrow.down")
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 22)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    switch type {
-                                    case "CALL": Text("Call")
-                                    case "TEXT": Text("Text message")
-                                    case "DATA": Text("Mobile data")
-                                    default: Text(entry.event.callTypeDescription ?? "—")
-                                    }
-                                    Group {
-                                        if let date = entry.date {
-                                            Text(date.formatted(date: .abbreviated, time: .shortened))
-                                        } else {
-                                            Text(entry.event.eventTime ?? "—")
-                                        }
-                                    }
-                                    .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(entry.event.volume ?? "—").monospacedDigit()
+                        SectionHeader("Recent activity")
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(report.entries.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 { Divider().padding(.leading, 30) }
+                                UsageRow(entry: entry)
                             }
-                            Divider()
                         }
+                        .cardStyle()
                     }
                 }
+                .scrollIndicators(.never)
             } else if account.loadingHistory {
                 ProgressView("Loading usage…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if account.report == nil && !account.history.days.isEmpty {
-                Text("Recorded on this Mac").foregroundStyle(.secondary)
-                MonthlyGraph(days: account.history.days, entries: [])
+                SectionHeader("Recorded on this Mac")
+                Card {
+                    MonthlyGraph(days: account.history.days, entries: [])
+                }
                 Spacer()
             } else if !account.historyFailed {
                 ContentUnavailableView("No usage records", systemImage: "chart.bar")
@@ -324,7 +439,41 @@ private struct UsageView: View {
             }
         }
     }
+}
 
+private struct UsageRow: View {
+    let entry: UsageReport.Entry
+
+    var body: some View {
+        let type = entry.event.callTypeDescription?.uppercased()
+        HStack(spacing: 10) {
+            Image(systemName: type == "CALL" ? "phone.fill" : type == "TEXT" ? "message.fill" : "arrow.up.arrow.down")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                switch type {
+                case "CALL": Text("Call")
+                case "TEXT": Text("Text message")
+                case "DATA": Text("Mobile data")
+                default: Text(entry.event.callTypeDescription ?? "—")
+                }
+                Group {
+                    if let date = entry.date {
+                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                    } else {
+                        Text(entry.event.eventTime ?? "—")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            // Format data the same way as the rest of the app; keep other volumes as sent.
+            Text(entry.event.kilobytes.map { dataSize($0) } ?? entry.event.volume ?? "—")
+                .monospacedDigit()
+        }
+        .padding(.vertical, 6)
+    }
 }
 
 private struct RoamingView: View {
@@ -332,28 +481,43 @@ private struct RoamingView: View {
     let account: Account
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("EU roaming", systemImage: "globe.europe.africa").font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
             if let left = balance.leftFupData {
-                Text("\(dataSize(left)) left").font(.title2.bold())
-                if let limit = balance.maxFupData, limit > 0 {
-                    ProgressView(value: min(max(left / limit, 0), 1))
-                        .accessibilityLabel("EU roaming remaining")
-                    LabeledContent("Allowance", value: dataSize(limit))
+                let limit = balance.maxFupData.flatMap { $0 > 0 ? $0 : nil }
+                HStack(spacing: 14) {
+                    if let limit {
+                        Gauge(value: min(max(left / limit, 0), 1)) {
+                            Text("EU roaming remaining")
+                        } currentValueLabel: {
+                            Text(min(max(left / limit, 0), 1), format: .percent.precision(.fractionLength(0)))
+                        }
+                        .gaugeStyle(.accessoryCircularCapacity)
+                        .tint(Color.accentColor)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("EU roaming").font(.callout).foregroundStyle(.secondary)
+                        Text("\(dataSize(left)) left").font(.title2.weight(.semibold))
+                        if let limit {
+                            Text("of \(dataSize(limit))").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                if let used = balance.usedFupData {
-                    LabeledContent("Used", value: dataSize(used))
-                }
-                if let budget = balance.dailyBudget(left) {
-                    LabeledContent("Daily budget", value: dataSize(budget))
-                }
-                if let days = balance.daysLeft {
-                    LabeledContent("Days left", value: days.formatted())
+                .padding(.bottom, 2)
+                Card {
+                    if let used = balance.usedFupData {
+                        LabeledContent("Used", value: dataSize(used))
+                    }
+                    if let budget = balance.dailyBudget(left) {
+                        LabeledContent("Daily budget", value: dataSize(budget))
+                    }
+                    if let days = balance.daysLeft {
+                        LabeledContent("Days left", value: days.formatted())
+                    }
                 }
             } else {
                 Text("EU roaming allowance unavailable.").foregroundStyle(.secondary)
             }
-            Divider()
+
             if let report = account.report {
                 let roaming = report.entries.filter { $0.event.roaming == true }
                 let records = roaming.filter { $0.event.kilobytes != nil }
@@ -363,18 +527,23 @@ private struct RoamingView: View {
                 let days = grouped.map { date, entries in
                     UsageHistory.Day(id: date, amount: entries.compactMap { $0.event.kilobytes }.reduce(0, +))
                 }.sorted { $0.id < $1.id }
-                if roaming.isEmpty {
-                    Text("No roaming events reported in the past month.").foregroundStyle(.secondary)
-                } else {
-                    Text("All roaming activity").font(.headline)
-                    MonthlyGraph(days: days, entries: roaming)
+                SectionHeader("Roaming activity")
+                Card {
+                    if roaming.isEmpty {
+                        Text("No roaming in the past month.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        MonthlyGraph(days: days, entries: roaming)
+                    }
                 }
             } else if account.loadingHistory {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
             } else {
                 Text("Roaming history unavailable.").foregroundStyle(.secondary)
             }
         }
+        .labeledContentStyle(PanelRow())
         .monospacedDigit()
     }
 }
@@ -396,35 +565,44 @@ private struct MonthlyGraph: View {
         let selected = (hover ?? selection).map { calendar.startOfDay(for: $0) }
         let total = visible.filter { selected == nil || $0.id == selected }.map(\.amount).reduce(0, +)
         let divisor = (visible.map(\.amount).max() ?? 0) >= 1_048_576 ? 1_048_576.0 : 1024.0
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if let selected {
-                    Text(selected, format: .dateTime.day().month(.wide))
-                } else {
-                    Text("Past month")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Group {
+                        if let selected {
+                            Text(selected, format: .dateTime.weekday(.wide).day().month(.wide))
+                        } else {
+                            Text("Past month")
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    // Without a selection, show the range; with one, the change from the day before.
+                    Group {
+                        if let selected, let prior = calendar.date(byAdding: .day, value: -1, to: selected),
+                           let previous = visible.first(where: { $0.id == prior }),
+                           visible.contains(where: { $0.id == selected }) {
+                            let difference = total - previous.amount
+                            let amount = counts ? Int(abs(difference)).formatted() : dataSize(abs(difference))
+                            Text("\(difference >= 0 ? "+" : "−")\(amount) vs previous day")
+                        } else if selected != nil {
+                            Text("No usage the day before")
+                        } else {
+                            Text("\(start.formatted(.dateTime.day().month())) – \(today.formatted(.dateTime.day().month()))")
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if counts {
-                    Text("Events: \(Int(total))")
-                } else {
-                    Text(dataSize(total))
+                Group {
+                    if counts {
+                        Text("\(Int(total)) events")
+                    } else {
+                        Text(dataSize(total))
+                    }
                 }
+                .font(.title3.weight(.semibold))
             }
-            .font(.headline)
             .monospacedDigit()
-            Group {
-                if let selected, let prior = calendar.date(byAdding: .day, value: -1, to: selected),
-                   let previous = visible.first(where: { $0.id == prior }),
-                   visible.contains(where: { $0.id == selected }) {
-                    let difference = total - previous.amount
-                    let amount = counts ? Int(abs(difference)).formatted() : dataSize(abs(difference))
-                    Text("Change from previous day \(difference >= 0 ? "+" : "−")\(amount)")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("Hover to inspect a day or click to select it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
             Chart(visible) { day in
                 BarMark(
                     x: .value("Day", day.id, unit: .day),
@@ -439,15 +617,23 @@ private struct MonthlyGraph: View {
             .inspectDates($hover, selection: $selection)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .day, count: 7)) {
-                    AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                    AxisGridLine()
+                    AxisValueLabel(format: .dateTime.day().month(.abbreviated), collisionResolution: .greedy)
                 }
             }
-            .frame(height: 126)
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) {
+                    AxisGridLine()
+                    AxisValueLabel()
+                }
+            }
+            .frame(height: 120)
+            .padding(.top, 4)
             HStack {
                 if counts {
-                    Text("Usage events per day")
+                    Text("Events per day")
                 } else {
-                    Text(divisor == 1024 ? "Daily data (MB)" : "Daily data (GB)")
+                    Text(divisor == 1024 ? "MB per day" : "GB per day")
                 }
                 Spacer()
                 if selection != nil {
@@ -456,7 +642,6 @@ private struct MonthlyGraph: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            Divider()
         }
     }
 
