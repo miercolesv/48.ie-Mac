@@ -12,5 +12,6 @@ import SwiftUI
 struct My48WidgetBundle: WidgetBundle {
     var body: some Widget {
         My48Widget()
+        RoamingWidget()
     }
 }

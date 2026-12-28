@@ -89,6 +89,11 @@ extension Balance {
         return min(max(leftData / maxData, 0), 1)
     }
 
+    var roamingFraction: Double? {
+        guard let leftFupData, let maxFupData, maxFupData > 0 else { return nil }
+        return min(max(leftFupData / maxFupData, 0), 1)
+    }
+
     var remainingLabel: String {
         isUnlimited == true ? String(localized: "Unlimited") : dataSize(leftData)
     }

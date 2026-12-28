@@ -11,6 +11,11 @@ struct BalanceSnapshot: Codable {
     var credit: String?
     var plan: String?
     var vault: String?
+    var roamingFraction: Double? = nil
+    var roamingMax: String? = nil
+    var roamingUsed: String? = nil
+    var roamingBudget: String? = nil
+    var abroad: Bool? = nil
     var updated: Date
 
     static let group = "X7U7K5NNN3.com.miercolesvpersonalteam.48ie"
@@ -22,7 +27,8 @@ struct BalanceSnapshot: Codable {
 
     static let sample = BalanceSnapshot(
         remaining: "18.4 GB", fraction: 0.62, daysLeft: 12, roaming: "9.2 GB",
-        credit: "€4.50", plan: "48 Unlimited Calls", vault: nil, updated: .now.addingTimeInterval(-600))
+        credit: "€4.50", plan: "48 Unlimited Calls", vault: nil, roamingFraction: 0.61, roamingMax: "15 GB",
+        roamingUsed: "5.8 GB", roamingBudget: "770 MB", abroad: true, updated: .now.addingTimeInterval(-600))
 }
 
 struct BalanceEntry: TimelineEntry {
@@ -121,7 +127,7 @@ private struct MediumView: View {
                     row("Vault", vault)
                 }
                 Spacer(minLength: 0)
-                Text("Updated \(snapshot.updated, style: .relative) ago")
+                Text("Updated \(snapshot.updated, style: .time)")
                     .font(.caption2).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,6 +191,168 @@ struct My48Widget: Widget {
 
 #Preview(as: .systemMedium) {
     My48Widget()
+} timeline: {
+    BalanceEntry(date: .now, snapshot: .sample)
+}
+
+// MARK: - Roaming
+
+private let roamingTint = Color(red: 0.35, green: 0.68, blue: 1.0)
+
+private struct RoamingGauge: View {
+    let fraction: Double?
+
+    var body: some View {
+        if let fraction {
+            Gauge(value: fraction) {
+                Text("EU roaming remaining")
+            } currentValueLabel: {
+                Text(fraction, format: .percent.precision(.fractionLength(0)))
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .tint(fraction <= 0.1 ? .orange : roamingTint)
+        } else {
+            Image(systemName: "globe.europe.africa.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(roamingTint)
+        }
+    }
+}
+
+/// "EU roaming", with an "Abroad" tag when the latest usage report came from outside Ireland.
+private struct RoamingTitle: View {
+    let abroad: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "globe.europe.africa.fill").foregroundStyle(roamingTint)
+            Text("EU roaming")
+            if abroad {
+                Text("Abroad")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(roamingTint.opacity(0.25), in: .capsule)
+            }
+        }
+        .font(.caption.weight(.medium))
+        .lineLimit(1)
+    }
+}
+
+private struct RoamingSmallView: View {
+    let snapshot: BalanceSnapshot
+    let left: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            RoamingGauge(fraction: snapshot.roamingFraction)
+            Spacer(minLength: 0)
+            Text(left)
+                .font(.title3.weight(.semibold))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+            RoamingTitle(abroad: snapshot.abroad == true)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct RoamingMediumView: View {
+    let snapshot: BalanceSnapshot
+    let left: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                RoamingGauge(fraction: snapshot.roamingFraction)
+                Spacer(minLength: 0)
+                Text(left)
+                    .font(.title2.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                Text("Roaming left").font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                RoamingTitle(abroad: snapshot.abroad == true)
+                if let max = snapshot.roamingMax {
+                    row("Allowance", max)
+                }
+                if let used = snapshot.roamingUsed {
+                    row("Used", used)
+                }
+                if let budget = snapshot.roamingBudget {
+                    row("Daily budget", budget)
+                }
+                if let days = snapshot.daysLeft {
+                    row("Days left", days.formatted())
+                }
+                Spacer(minLength: 0)
+                Text("Updated \(snapshot.updated, style: .time)")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.medium)
+        }
+        .font(.caption)
+    }
+}
+
+struct RoamingWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    var entry: Provider.Entry
+
+    var body: some View {
+        if let snapshot = entry.snapshot, let left = snapshot.roaming {
+            Group {
+                if family == .systemSmall {
+                    RoamingSmallView(snapshot: snapshot, left: left)
+                } else {
+                    RoamingMediumView(snapshot: snapshot, left: left)
+                }
+            }
+            .monospacedDigit()
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: "globe.europe.africa.fill")
+                    .font(.title2).foregroundStyle(roamingTint)
+                Text(entry.snapshot == nil ? "Open My48 to sign in" : "EU roaming isn’t available for this plan")
+                    .font(.caption).multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
+struct RoamingWidget: Widget {
+    let kind: String = "My48RoamingWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: Provider()) { entry in
+            RoamingWidgetEntryView(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("EU Roaming")
+        .description("Your EU roaming allowance and daily budget while travelling.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+#Preview("Roaming", as: .systemSmall) {
+    RoamingWidget()
+} timeline: {
+    BalanceEntry(date: .now, snapshot: .sample)
+}
+
+#Preview("Roaming", as: .systemMedium) {
+    RoamingWidget()
 } timeline: {
     BalanceEntry(date: .now, snapshot: .sample)
 }

@@ -214,12 +214,16 @@ final class Account {
     // Every path assigns `balance` before `updated`, so this keeps the widget current
     // after sign-in, refresh, restore, account switches and sign-out.
     private(set) var updated: Date? {
-        didSet { WidgetSync.publish(balance, vault: extras?.vaultData, updated: updated) }
+        didSet { publishWidget() }
+    }
+
+    private func publishWidget() {
+        WidgetSync.publish(balance, vault: extras?.vaultData, abroad: isRoaming, updated: updated)
     }
 
     // Vault, add-ons, queued plan and allowances. These load after the balance, so update the widget again.
     private(set) var extras: PlanExtras? {
-        didSet { WidgetSync.publish(balance, vault: extras?.vaultData, updated: updated) }
+        didSet { publishWidget() }
     }
     @ObservationIgnored private var extrasTask: Task<Void, Never>?
     private var extrasLoaded: Date?
@@ -266,7 +270,10 @@ final class Account {
         }
     }
 
-    private(set) var report: UsageReport.Summary?
+    // The usage report decides whether you're abroad, which the Roaming widget shows.
+    private(set) var report: UsageReport.Summary? {
+        didSet { publishWidget() }
+    }
     private(set) var historyFailed = false
     @ObservationIgnored private var historyTask: Task<Void, Never>?
 

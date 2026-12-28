@@ -4,7 +4,7 @@
 
 # My48 for macOS
 
-See how much mobile data you have left, plan your daily usage and check your EU roaming allowance from your Mac’s menu bar or a desktop widget. My48 is an independent app for 48.ie customers, unaffiliated with 48.ie.
+See how much mobile data you have left, plan your daily usage and check your EU roaming allowance from your Mac’s menu bar or desktop widgets. My48 is an independent app for 48.ie customers, unaffiliated with 48.ie.
 
 ## Install My48
 
@@ -39,6 +39,10 @@ These screenshots use made-up sample data. Click any image to enlarge it.
 |:---:|:---:|
 | [<img src="docs/screenshots/roaming.png" width="360" alt="EU roaming gauge, daily roaming budget and roaming activity chart in light mode">](docs/screenshots/roaming.png) | [<img src="docs/screenshots/payments.png" width="360" alt="Monthly spending chart and payment list with invoice buttons in dark mode">](docs/screenshots/payments.png) |
 
+| Widgets | Medium widgets |
+|:---:|:---:|
+| [<img src="docs/screenshots/widgets-small.png" width="360" alt="Small Balance and EU Roaming widgets in dark mode, showing data left and roaming left with an Abroad tag">](docs/screenshots/widgets-small.png) | [<img src="docs/screenshots/widgets-medium.png" width="360" alt="Medium Balance and EU Roaming widgets in light mode, with plan details, roaming allowance and daily budget">](docs/screenshots/widgets-medium.png) |
+
 ## Everyday tasks
 
 ### Make your data last until renewal
@@ -57,7 +61,12 @@ On **Overview**, use the **Auto-renew** switch. My48 asks you to confirm, becaus
 
 ### Keep your balance on the desktop
 
-Right-click the desktop, choose **Edit Widgets**, search for **My48** and drag **Balance** onto the desktop or into Notification Center. The small widget shows your data left and days left. The medium one adds EU roaming, credit, your plan and your Data Vault. The widget updates when My48 refreshes your balance, so keep My48 running.
+Right-click the desktop, choose **Edit Widgets** and search for **My48**. Drag a widget onto the desktop or into Notification Center:
+
+- **Balance** — data left and days left. The medium size adds EU roaming, credit, your plan and your Data Vault.
+- **EU Roaming** — roaming data left, with an **Abroad** tag when 48.ie's latest usage report says you're travelling. The medium size adds your allowance, what you've used, a daily roaming budget and days left.
+
+Widgets update when My48 refreshes your balance, so keep My48 running.
 
 ### Find out when you used the most data
 

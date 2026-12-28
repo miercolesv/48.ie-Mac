@@ -11,6 +11,12 @@ struct BalanceSnapshot: Codable, Equatable {
     var credit: String?
     var plan: String?
     var vault: String?
+    // EU roaming details for the Roaming widget. Optional so older saved snapshots still decode.
+    var roamingFraction: Double? = nil
+    var roamingMax: String? = nil
+    var roamingUsed: String? = nil
+    var roamingBudget: String? = nil
+    var abroad: Bool? = nil
     var updated: Date
 }
 
@@ -21,7 +27,7 @@ enum WidgetSync {
     private static let reloadKey = "widgetReloaded"
 
     /// Writes the balance for the widget, or clears it when signed out, then reloads widgets.
-    static func publish(_ balance: Balance?, vault: Double?, updated: Date?) {
+    static func publish(_ balance: Balance?, vault: Double?, abroad: Bool, updated: Date?) {
         guard let defaults = UserDefaults(suiteName: group) else { return }
         if let balance, let updated {
             let snapshot = BalanceSnapshot(
@@ -32,6 +38,11 @@ enum WidgetSync {
                 credit: balance.main.map { ($0 / 100).formatted(.currency(code: "EUR")) },
                 plan: balance.currentMembership,
                 vault: vault.map { dataSize($0) },
+                roamingFraction: balance.roamingFraction,
+                roamingMax: balance.maxFupData.flatMap { $0 > 0 ? dataSize($0) : nil },
+                roamingUsed: balance.usedFupData.map { dataSize($0) },
+                roamingBudget: balance.dailyBudget(balance.leftFupData).map { dataSize($0) },
+                abroad: abroad,
                 updated: updated
             )
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
