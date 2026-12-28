@@ -4,32 +4,17 @@
 
 # My48 for macOS
 
-See how much mobile data you have left, plan your daily usage and check your EU roaming allowance from your Mac’s menu bar. My48 is an independent app for 48.ie customers, unaffiliated with 48.ie.
+See how much mobile data you have left, plan your daily usage and check your EU roaming allowance from your Mac’s menu bar or a desktop widget. My48 is an independent app for 48.ie customers, unaffiliated with 48.ie.
 
-## Can I install it?
-
-**There’s no ready-to-install app yet.** The [latest release](https://github.com/miercolesv/48.ie-Mac/releases/latest) contains source code and an update information file. Neither is an installer.
+## Install My48
 
 My48 runs on **macOS 14 Sonoma or later**, on both **Intel and Apple Silicon**. To check your Mac, open the Apple menu in the top-left corner and choose **About This Mac**.
 
-[Follow new releases](https://github.com/miercolesv/48.ie-Mac/releases) to see when a downloadable app becomes available. If you have Xcode and an authorized client key, see the [build guide](docs/BUILDING.md).
+1. Open the [latest release](https://github.com/miercolesv/48.ie-Mac/releases/latest) and download the **My48 DMG** under **Assets**.
+2. Open the disk image and drag **My48** onto **Applications**.
+3. The first time, open **Applications**, **right-click My48** and choose **Open**, then **Open** again. The app isn’t notarized, so a plain double-click is blocked the first time. After that it opens normally.
 
-## Local signing for the withdrawn 1.0.2 DMG
-
-If you already downloaded 1.0.2 and the crash report says Sparkle and My48 have different Team IDs, quit My48 and back up `/Applications/My48.app`. Only sign a copy you trust. This requires an **Apple Development** certificate and its private key in your Keychain.
-
-Run `security find-identity -v -p codesigning` in Terminal. Replace the placeholder below with the 40-character hash beside your Apple Development identity. Sign Sparkle first, then My48 with the same identity.
-
-```sh
-app="/Applications/My48.app"
-identity="PASTE_YOUR_SIGNING_IDENTITY_HASH_HERE"
-codesign --force --sign "$identity" --preserve-metadata=identifier,entitlements,flags "$app/Contents/Frameworks/Sparkle.framework" &&
-codesign --force --sign "$identity" --preserve-metadata=identifier,entitlements,flags "$app" &&
-codesign --verify --deep --strict --verbose "$app" &&
-open "$app"
-```
-
-This fixes the Sparkle signing mismatch locally. Gatekeeper may still block an unnotarized download. Local signing does not notarize the app or change Gatekeeper settings.
+These builds are for personal use. Please don’t share them outside the people they’re meant for. To build My48 yourself, see the [build guide](docs/BUILDING.md).
 
 ## First time using My48?
 
@@ -44,7 +29,7 @@ You can also choose a fixed interval from one minute to one hour, or **Manual on
 
 ## Take a look
 
-These screenshots use sample data. Click any image to enlarge it.
+These screenshots use sample data and show the layout from before 1.1.0. Click any image to enlarge it.
 
 | Overview | Usage |
 |:---:|:---:|
@@ -58,9 +43,21 @@ These screenshots use sample data. Click any image to enlarge it.
 
 ### Make your data last until renewal
 
-Open **Overview** to see your plan, credit, minutes, texts and expiry date. The **daily budget** divides your remaining data by the days left. With 30 GB and 10 days left, for example, you can use about 3 GB a day. The forecast estimates how much you’ll have left if you keep using data at your recent pace.
+Open **Overview** to see your plan, credit, minutes, texts and renewal date. When 48.ie reports them, you’ll also see your **Data Vault**, any active **add-ons** with their own expiry, and how many of your plan’s minutes and texts are left. The **daily budget** divides your remaining data by the days left. With 30 GB and 10 days left, for example, you can use about 3 GB a day. The forecast estimates how much you’ll have left if you keep using data at your recent pace.
 
-Turn on **Settings → Balance alerts** for a reminder at 10% data remaining and another within two days of renewal or expiry.
+Turn on **Settings → Balance alerts** to get notified:
+
+- When your data drops to a level you choose: 25%, 20%, 10% or 5%
+- When today’s usage goes over your daily budget, at most once a day (you can turn this off)
+- Within two days of renewal or expiry
+
+### Turn auto-renew on or off
+
+On **Overview**, use the **Auto-renew** switch. My48 asks you to confirm, because it decides whether your plan renews and is charged again. The switch then shows the setting 48.ie saved.
+
+### Keep your balance on the desktop
+
+Right-click the desktop, choose **Edit Widgets**, search for **My48** and drag **Balance** onto the desktop or into Notification Center. The small widget shows your data left and days left. The medium one adds EU roaming, credit, your plan and your Data Vault. The widget updates when My48 refreshes your balance, so keep My48 running.
 
 ### Find out when you used the most data
 
@@ -77,7 +74,7 @@ Prefer a different display? In **Settings → Menu bar**, choose remaining data,
 Open **Payments** and choose **Monthly** or **Yearly**. The chart estimates spending from listed prices for successful purchases and excludes credit top-ups. Check your invoices for the exact amounts charged.
 
 - **One invoice** — Click the document icon beside a payment, then press **⌘S** to save the PDF.
-- **Several invoices** — Click **Select invoices**, tick the payments, choose **Preview PDF** and press **⌘S** to save them together.
+- **Several invoices** — Click **Select** next to **Payments**, tick the payments, choose **Preview** and press **⌘S** to save them together.
 
 ### Switch between accounts
 
@@ -110,10 +107,10 @@ Check your internet connection, click the refresh arrow and look at the update t
 
 **Will My48 update itself?**
 
-You can check for updates in Settings. The current release provides source code only, so My48 can tell you about it but can’t install it for you.
+Not yet. To update, download the DMG from the [latest release](https://github.com/miercolesv/48.ie-Mac/releases/latest), quit My48 and drag the new copy into **Applications**, replacing the old one. Your accounts and settings are kept.
 
 **What happens to my data?**
 
-My48 stores your sign-in session and last balance in your Mac’s Keychain. Daily usage summaries stay on your Mac. Signing out clears that account’s saved session, balance and local history. PDFs you saved remain on disk. Smart mode uses reports from 48.ie and doesn’t request your location.
+My48 stores your sign-in session and last balance in your Mac’s Keychain. Daily usage summaries stay on your Mac. The widget reads a short summary of your balance that My48 saves on your Mac; nothing goes anywhere else. Signing out clears that account’s saved session, balance, local history and widget summary. PDFs you saved remain on disk. Smart mode uses reports from 48.ie and doesn’t request your location.
 
 **Still stuck?** [Report a problem on GitHub](https://github.com/miercolesv/48.ie-Mac/issues). Include your macOS version and what you clicked. Reports are public, so remove personal details, passwords, codes and invoices before posting.
