@@ -14,6 +14,23 @@ My48 runs on **macOS 14 Sonoma or later**, on both **Intel and Apple Silicon**. 
 
 [Follow new releases](https://github.com/miercolesv/48.ie-Mac/releases) to see when a downloadable app becomes available. If you have Xcode and an authorized client key, see the [build guide](docs/BUILDING.md).
 
+## Local signing for the withdrawn 1.0.2 DMG
+
+If you already downloaded 1.0.2 and the crash report says Sparkle and My48 have different Team IDs, quit My48 and back up `/Applications/My48.app`. Only sign a copy you trust. This requires an **Apple Development** certificate and its private key in your Keychain.
+
+Run `security find-identity -v -p codesigning` in Terminal. Replace the placeholder below with the 40-character hash beside your Apple Development identity. Sign Sparkle first, then My48 with the same identity.
+
+```sh
+app="/Applications/My48.app"
+identity="PASTE_YOUR_SIGNING_IDENTITY_HASH_HERE"
+codesign --force --sign "$identity" --preserve-metadata=identifier,entitlements,flags "$app/Contents/Frameworks/Sparkle.framework" &&
+codesign --force --sign "$identity" --preserve-metadata=identifier,entitlements,flags "$app" &&
+codesign --verify --deep --strict --verbose "$app" &&
+open "$app"
+```
+
+This fixes the Sparkle signing mismatch locally. Gatekeeper may still block an unnotarized download. Local signing does not notarize the app or change Gatekeeper settings.
+
 ## First time using My48?
 
 1. Open My48 and look for **48** in the menu bar at the top of the screen. The app doesn’t appear in the Dock.
