@@ -29,15 +29,15 @@ You can also choose a fixed interval from one minute to one hour, or **Manual on
 
 ## Take a look
 
-These screenshots use sample data and show the layout from before 1.1.0. Click any image to enlarge it.
+These screenshots use made-up sample data. Click any image to enlarge it.
 
 | Overview | Usage |
 |:---:|:---:|
-| [<img src="docs/screenshots/overview.png" width="360" alt="Remaining data, daily budget and plan expiry in dark mode">](docs/screenshots/overview.png) | [<img src="docs/screenshots/usage.png" width="360" alt="Daily data usage chart and recent mobile data sessions in light mode">](docs/screenshots/usage.png) |
+| [<img src="docs/screenshots/overview.png" width="360" alt="Remaining data, Data Vault, minutes, texts, renewal date, auto-renew switch and an add-on in dark mode">](docs/screenshots/overview.png) | [<img src="docs/screenshots/usage.png" width="360" alt="Past month of daily data usage and recent mobile data sessions in light mode">](docs/screenshots/usage.png) |
 
 | Roaming | Payments |
 |:---:|:---:|
-| [<img src="docs/screenshots/roaming.png" width="360" alt="EU roaming allowance, daily budget and activity chart in light mode">](docs/screenshots/roaming.png) | [<img src="docs/screenshots/payments.png" width="360" alt="Monthly spending chart and invoice selection in dark mode">](docs/screenshots/payments.png) |
+| [<img src="docs/screenshots/roaming.png" width="360" alt="EU roaming gauge, daily roaming budget and roaming activity chart in light mode">](docs/screenshots/roaming.png) | [<img src="docs/screenshots/payments.png" width="360" alt="Monthly spending chart and payment list with invoice buttons in dark mode">](docs/screenshots/payments.png) |
 
 ## Everyday tasks
 
